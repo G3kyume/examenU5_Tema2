@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Editores / SO
+.vscode/
+.idea/
+.DS_Store
+
+# Flet
+build/
+storage/
