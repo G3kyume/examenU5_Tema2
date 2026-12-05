@@ -148,6 +148,21 @@ Notas para la Fase 4:
 
 ---
 
+### 7. Creación del repositorio en GitHub
+- Nombre definitivo del repositorio: **`examenU5_Equipo2_flet`** (la carpeta local
+  `recetas-cerveza-flet/` se renombró igual; las rutas internas son relativas, nada se rompe).
+- Pasos:
+```bash
+git init -b main
+git add .
+git commit -m "feat: estructura inicial, scraping (Fase 1) y limpieza (Fase 2)"
+gh auth login                                   # una sola vez
+gh repo create examenU5_Equipo2_flet --source=. --push
+```
+- Siguiente: cada integrante clona el repo, crea su rama `feat/<fase>` y entrega por Pull Request.
+
+---
+
 ## Plantilla para próximas entradas
 
 ```markdown
