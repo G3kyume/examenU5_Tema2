@@ -7,6 +7,7 @@ import flet as ft
 import pandas as pd
 
 from src.graficas import (
+    DEFINICIONES_METRICAS,
     barras_por_estilo,
     boxplot_por_estilo,
     heatmap_correlacion,
@@ -50,6 +51,10 @@ def main(page: ft.Page):
     page.window.height = 760
 
     titulo = ft.Text("Analisis de recetas de cerveza", size=24, weight=ft.FontWeight.BOLD)
+    glosario = ft.Text(
+        " | ".join(f"{nombre.upper()}: {definicion}" for nombre, definicion in DEFINICIONES_METRICAS.items()),
+        size=12,
+    )
     contenido = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO)
 
     def vista_texto(titulo_vista: str, elementos):
@@ -95,9 +100,9 @@ def main(page: ft.Page):
         def iniciar(e=None):
             if CSV_CRUDO.exists():
                 df_existente = pd.read_csv(CSV_CRUDO)
-                if len(df_existente) >= 250:
+                if len(df_existente) == 250:
                     salida.value = (
-                        f"El CSV ya contiene {len(df_existente)} recetas; "
+                        "El CSV ya contiene 250 recetas; "
                         "se muestra el archivo existente sin repetir las solicitudes al sitio."
                     )
                     mostrar_csv(df_existente)
@@ -106,7 +111,16 @@ def main(page: ft.Page):
 
             boton.disabled = True
             barra.visible = True
-            salida.value = "Scraping iniciado. Puede tardar varios minutos; el progreso aparecerá aquí."
+            if CSV_CRUDO.exists() and len(df_existente) > 250:
+                salida.value = (
+                    f"El CSV tiene {len(df_existente)} filas; se ajustara al limite "
+                    "de 250 recetas sin volver a descargar datos."
+                )
+            else:
+                salida.value = (
+                    "Scraping iniciado. Puede tardar varios minutos; "
+                    "el progreso aparecerá aquí."
+                )
             page.update()
             page.run_thread(ejecutar)
 
@@ -225,32 +239,49 @@ def main(page: ft.Page):
             return
 
         if tipo.startswith("4."):
-            metrica = ft.Dropdown(
-                label="Variable",
-                options=[
-                    ft.DropdownOption(key="ibu", text="IBU"),
-                    ft.DropdownOption(key="abv", text="ABV"),
-                    ft.DropdownOption(key="srm", text="SRM"),
-                ],
-                value="ibu",
-                width=180,
-            )
-            contenedor = ft.Column()
-            def actualizar_box(e=None):
-                contenedor.controls = [figura_a_imagen(boxplot_por_estilo(df, metrica.value))]
+            metrica_actual = "ibu"
+            imagen = figura_a_imagen(boxplot_por_estilo(df, metrica_actual))
+            indicador = ft.Text("Variable graficada: IBU")
+            contenedor = ft.Column([imagen])
+
+            def actualizar_box(valor):
+                imagen_actualizada = figura_a_imagen(boxplot_por_estilo(df, valor))
+                imagen.src = imagen_actualizada.src
+                indicador.value = (
+                    f"Variable graficada: {valor.upper()} - "
+                    f"{DEFINICIONES_METRICAS[valor]}"
+                )
                 page.update()
-            metrica.on_change = actualizar_box
-            actualizar_box()
-            vista_texto(tipo, [metrica, contenedor])
+
+            selector = ft.Row([
+                ft.Text("Variable:"),
+                ft.Button("IBU", on_click=lambda e: actualizar_box("ibu")),
+                ft.Button("ABV", on_click=lambda e: actualizar_box("abv")),
+                ft.Button("SRM", on_click=lambda e: actualizar_box("srm")),
+            ])
+            indicador.value = (
+                f"Variable graficada: IBU - {DEFINICIONES_METRICAS['ibu']}"
+            )
+            vista_texto(tipo, [selector, indicador, contenedor])
         elif tipo.startswith("5."):
             vista_texto(tipo, [figura_a_imagen(scatter_srm_ibu(df)),
-                               ft.Text("Interpretacion: el solapamiento indica que SRM e IBU no separan completamente los estilos.")])
+                               ft.Text(
+                                   f"IBU: {DEFINICIONES_METRICAS['ibu']} "
+                                   f"SRM: {DEFINICIONES_METRICAS['srm']} "
+                                   "Interpretacion: el solapamiento indica que estas variables no separan completamente los estilos."
+                               )])
         elif tipo.startswith("6."):
             vista_texto(tipo, [figura_a_imagen(barras_por_estilo(df)),
                                ft.Text("Interpretacion: las barras detectan familias sobresimuladas y estilos con pocos registros.")])
         else:
             vista_texto(tipo, [figura_a_imagen(heatmap_correlacion(df)),
-                               ft.Text("Interpretacion: valores cercanos a 1 indican relacion positiva fuerte; OG y ABV suelen ser la relacion mas visible.")])
+                               ft.Text(
+                                   " | ".join(
+                                       f"{nombre.upper()}: {definicion}"
+                                       for nombre, definicion in DEFINICIONES_METRICAS.items()
+                                   )
+                                   + " Correlacion: valores cercanos a 1 indican relacion positiva fuerte."
+                               )])
 
     destinos = [
         ft.NavigationRailDestination(icon=ft.Icons.UPLOAD_FILE, label="Scraping"),
@@ -282,7 +313,7 @@ def main(page: ft.Page):
         on_change=cambiar,
     )
 
-    page.add(ft.Row([rail, ft.Column([titulo, contenido], expand=True)], expand=True))
+    page.add(ft.Row([rail, ft.Column([titulo, glosario, contenido], expand=True)], expand=True))
     vista_scraping()
 
 

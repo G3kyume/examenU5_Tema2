@@ -9,6 +9,18 @@ import pandas as pd
 
 METRICAS = ["ibu", "abv", "srm"]
 CORRELACION = ["og", "fg", "abv", "ibu", "srm"]
+DEFINICIONES_METRICAS = {
+    "ibu": "mg de iso-alfa-ácidos por litro; indicador del amargor.",
+    "abv": "porcentaje de alcohol por volumen en la cerveza terminada.",
+    "srm": "intensidad del color de la cerveza.",
+    "og": "azúcares fermentables disueltos antes de añadir la levadura.",
+    "fg": "azúcares residuales no consumidos por la levadura.",
+}
+ETIQUETAS_EJE = {
+    "ibu": "IBU (mg iso-alfa-ácidos/L)",
+    "abv": "ABV (% alcohol por volumen)",
+    "srm": "SRM (intensidad del color)",
+}
 
 
 def boxplot_por_estilo(df: pd.DataFrame, metrica: str = "ibu"):
@@ -22,7 +34,7 @@ def boxplot_por_estilo(df: pd.DataFrame, metrica: str = "ibu"):
     ax.boxplot(grupos, tick_labels=familias, vert=True)
     ax.set_title(f"Distribucion de {metrica.upper()} por familia de estilo")
     ax.set_xlabel("Estilo")
-    ax.set_ylabel(metrica.upper())
+    ax.set_ylabel(ETIQUETAS_EJE[metrica])
     ax.tick_params(axis="x", rotation=45)
     ax.grid(axis="y", alpha=0.25)
     fig.tight_layout()
@@ -34,9 +46,9 @@ def scatter_srm_ibu(df: pd.DataFrame):
     fig, ax = plt.subplots(figsize=(11, 7))
     for estilo, grupo in datos.groupby("estilo"):
         ax.scatter(grupo["ibu"], grupo["srm"], s=48, alpha=0.72, label=estilo)
-    ax.set_title("Separabilidad: SRM (color) vs. IBU (amargor)")
-    ax.set_xlabel("IBU - amargor")
-    ax.set_ylabel("SRM - intensidad del color")
+    ax.set_title("Color (SRM) vs. amargor (IBU)")
+    ax.set_xlabel(f"{ETIQUETAS_EJE['ibu']} - amargor")
+    ax.set_ylabel(ETIQUETAS_EJE["srm"])
     ax.grid(alpha=0.25)
     ax.legend(title="Estilo", bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=8)
     fig.tight_layout()

@@ -6,7 +6,7 @@ _Archivo generado automáticamente por `src/limpieza.py`. No editar a mano._
 
 | filas_crudas | filas_limpias | nulos_antes | nulos_despues | familias_estilo | recetas_con_outlier |
 |---|---|---|---|---|---|
-| 250 | 241 | 90 | 0 | 14 | 51 |
+| 250 | 241 | 103 | 0 | 14 | 51 |
 
 ## Reglas aplicadas (en orden)
 
@@ -16,8 +16,8 @@ _Archivo generado automáticamente por `src/limpieza.py`. No editar a mano._
 | Unidades | OG en °Plato convertida a SG: 1 + P/(258.6 - 0.88·P) | 2 |
 | Unidades | FG en °Plato convertida a SG: 1 + P/(258.6 - 0.88·P) | 2 |
 | Unidades | SRM reportado en escala EBC convertido: SRM = EBC / 1.97 | 6 |
-| Unidades | Tamaño de lote en galones convertido a litros (× 3.785) | 191 |
-| Unidades | Temperatura de fermentación en °F convertida a °C: (F − 32)·5/9 | 111 |
+| Unidades | Tamaño de lote en galones convertido a litros (× 3.785) | 190 |
+| Unidades | Temperatura de fermentación en °F convertida a °C: (F − 32)·5/9 | 110 |
 | Numérico | Campos OG, FG, ABV, IBU, SRM, hervor, lote, eficiencia y temperatura convertidos de texto a número (regex del último número) | 250 |
 | Estilos | Bebidas que no son cerveza eliminadas (hidromiel, sidra, root beer…): No Profile Selected, Dry Mead, Fruit Cider, Common Cider | 4 |
 | Rangos | OG fuera de [1.0, 1.2] -> faltante | 0 |
@@ -32,10 +32,10 @@ _Archivo generado automáticamente por `src/limpieza.py`. No editar a mano._
 | Rangos | Eficiencia > 100 % -> faltante | 0 |
 | Rangos | Temperatura de fermentación fuera de [0, 40] °C -> faltante (probable temperatura de maceración) | 1 |
 | Estilos | 65 estilos originales agrupados en 14 familias por palabra clave | 246 |
-| Estilos | Estilo 'No Profile Selected' o vacío -> sin estilo | 2 |
+| Estilos | Estilo 'No Profile Selected' o vacío -> sin estilo | 3 |
 | Duplicados | Misma URL | 0 |
-| Duplicados | Misma combinación nombre de receta + estilo | 3 |
-| Faltantes | Filas sin estilo eliminadas (no se pueden agrupar) | 2 |
+| Duplicados | Misma combinación nombre de receta + estilo | 2 |
+| Faltantes | Filas sin estilo eliminadas (no se pueden agrupar) | 3 |
 | Faltantes | Filas con menos de 3 de las 5 métricas eliminadas | 0 |
 | Faltantes | ABV faltante recalculado: (OG − FG) × 131.25 | 0 |
 | Faltantes | ibu imputado con la mediana de su estilo | 2 |
@@ -71,7 +71,7 @@ _Archivo generado automáticamente por `src/limpieza.py`. No editar a mano._
 | Kölsch | Blonde/Cream | 3 |
 | American Brown Ale | Brown | 3 |
 | Northern English Brown | Brown | 2 |
-| American IPA | IPA | 45 |
+| American IPA | IPA | 44 |
 | Specialty IPA: New England IPA | IPA | 10 |
 | Imperial IPA | IPA | 7 |
 | Double IPA | IPA | 6 |
@@ -121,6 +121,7 @@ _Archivo generado automáticamente por `src/limpieza.py`. No editar a mano._
 | American Wheat or Rye Beer | Wheat | 1 |
 | Dunkelweizen | Wheat | 1 |
 | No Profile Selected | <NA> | 2 |
+| <NA> | <NA> | 1 |
 
 ## Outliers detectados por estilo
 

@@ -282,28 +282,62 @@ def ejecutar_scraping_cervezas(
     log: Callable = print,
 ) -> Path:
     """Genera (o reanuda) el CSV crudo. `log` permite redirigir mensajes a la UI."""
+    if max_recetas < 1:
+        raise ValueError("max_recetas debe ser mayor que cero.")
+
     archivo_salida = Path(archivo_salida)
     archivo_salida.parent.mkdir(parents=True, exist_ok=True)
 
-    urls_ya_guardadas = cargar_urls_procesadas(archivo_salida)
-    if urls_ya_guardadas:
-        log(f"Reanudando extracción: {len(urls_ya_guardadas)} recetas ya existen en '{archivo_salida.name}'.")
+    registros_existentes = []
+    urls_ya_guardadas = set()
+    if archivo_salida.exists() and archivo_salida.stat().st_size > 0:
+        with open(archivo_salida, mode="r", newline="", encoding="utf-8-sig") as f_csv:
+            for fila in csv.DictReader(f_csv):
+                url = (fila.get("url") or "").strip()
+                if url and url not in urls_ya_guardadas:
+                    fila["url"] = url
+                    urls_ya_guardadas.add(url)
+                    registros_existentes.append(fila)
+
+    registros_existentes = registros_existentes[:max_recetas]
+
+    def escribir_registros_existentes() -> None:
+        with open(archivo_salida, mode="w", newline="", encoding="utf-8") as f_csv:
+            writer = csv.DictWriter(f_csv, fieldnames=COLUMNAS, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(registros_existentes)
+
+    if len(registros_existentes) >= max_recetas:
+        escribir_registros_existentes()
+        log(
+            f"Objetivo alcanzado: se conservaron exactamente {max_recetas} recetas "
+            f"en '{archivo_salida.name}'. No se hicieron nuevas solicitudes."
+        )
+        return archivo_salida
+
+    if registros_existentes:
+        log(
+            f"Reanudando extracción: {len(registros_existentes)} recetas existentes; "
+            f"faltan {max_recetas - len(registros_existentes)} para llegar a {max_recetas}."
+        )
 
     sesion = crear_sesion()
     log("Recolectando enlaces del catálogo de recetas...")
     lista_meta, sesion = obtener_enlaces_y_estilos(sesion, paginas=paginas, log=log)
     lista_meta = lista_meta[:max_recetas]
 
-    pendientes = [m for m in lista_meta if m["url"] not in urls_ya_guardadas]
-    log(f"{len(lista_meta)} recetas objetivo, {len(pendientes)} pendientes por descargar.")
+    cupos_disponibles = max_recetas - len(registros_existentes)
+    pendientes = [
+        m for m in lista_meta if m["url"] not in urls_ya_guardadas
+    ][:cupos_disponibles]
+    log(
+        f"Objetivo: {max_recetas} recetas. "
+        f"{len(registros_existentes)} existentes y {len(pendientes)} pendientes."
+    )
 
-    archivo_existe = archivo_salida.exists() and archivo_salida.stat().st_size > 0
-    modo_apertura = "a" if archivo_existe else "w"
-
-    with open(archivo_salida, mode=modo_apertura, newline="", encoding="utf-8") as f_csv:
+    escribir_registros_existentes()
+    with open(archivo_salida, mode="a", newline="", encoding="utf-8") as f_csv:
         writer = csv.DictWriter(f_csv, fieldnames=COLUMNAS)
-        if not archivo_existe:
-            writer.writeheader()
 
         for idx, meta in enumerate(pendientes, start=1):
             time.sleep(random.uniform(3.5, 6.5))

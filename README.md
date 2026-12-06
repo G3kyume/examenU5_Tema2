@@ -65,16 +65,20 @@ docker compose up -d               # MongoDB en localhost:27017
 ## Uso
 
 ```bash
-# Fase 1: scraping (≈30 min para 250 recetas; si se interrumpe, reanuda solo)
+# Fase 1: scraping (hasta 250 recetas; si se interrumpe, reanuda solo sin exceder el límite)
 python -m src.scraping
 python -m src.scraping --max 5 --salida /tmp/prueba.csv   # prueba rápida
 
 # Fase 2: limpieza (genera data/cervezas_limpios.csv y docs/reglas_limpieza.md)
 python -m src.limpieza
 
-# App completa (cuando esté lista)
+# App completa
 python app.py
 ```
+
+El límite de `--max` cuenta también las recetas ya guardadas. Si el CSV tiene
+más filas que el límite solicitado, el scraper conserva solo las primeras filas
+dentro del máximo y no vuelve a descargar recetas.
 
 ## Menú de la aplicación
 
