@@ -22,7 +22,7 @@ almacena en **MongoDB** y presenta un análisis descriptivo de estilos de cervez
 |---|---|---|---|
 | 1. Scraping y CSV crudo | `src/scraping.py` | `data/cervezas.csv`, [`docs/reglas_regex.md`](docs/reglas_regex.md) | ✅ |
 | 2. Limpieza y preprocesamiento | `src/limpieza.py` | `data/cervezas_limpios.csv`, [`docs/reglas_limpieza.md`](docs/reglas_limpieza.md) | ✅ |
-| 3. MongoDB (`proyecto_cervezas.recetas`) | `src/mongo_db.py` | colección funcional | ✅ |
+| 3. MongoDB (`proyecto_cervezas.recetas`) | `src/mongo_db.py` | colección funcional (`241` documentos), [`docs/capturas/3_4_mongo_compass.png`](docs/capturas/3_4_mongo_compass.png) | ✅ |
 | 4. Gráficas descriptivas | `src/graficas.py` | 4 gráficas | ⏳ |
 | App Flet (menú) | `app.py` | aplicación | ⏳ |
 
