@@ -15,7 +15,7 @@ reciente va al final de cada día).
 | Estructura del repositorio | ✅ Creada | 05-dic |
 | Fase 1 — Scraping | ✅ 250/250 recetas en `data/cervezas.csv` | 05-dic |
 | Fase 2 — Limpieza | ✅ 241 recetas en `data/cervezas_limpios.csv` + `docs/reglas_limpieza.md` | 05-dic |
-| Fase 3 — MongoDB | ⏳ Pendiente | — |
+| Fase 3 — MongoDB | ✅ 241 recetas en `proyecto_cervezas.recetas` (`src/mongo_db.py`) | 06-dic |
 | Fase 4 — Gráficas | ⏳ Pendiente | — |
 | App Flet | ⏳ Pendiente | — |
 
@@ -161,6 +161,27 @@ gh repo create examenU5_Equipo2_flet --source=. --push
 ```
 - Siguiente: cada integrante clona el repo, crea su rama `feat/<fase>` y entrega por Pull Request.
 
+---
+
+## Sábado 06-dic-2026
+
+### 8. Fase 3 — Almacenamiento y verificación en MongoDB (autor: Jonathan Esquivel, rama: `feat/mongo`, PR: #<n>)
+
+- **Qué se hizo:**
+  - Levantamiento del contenedor local de MongoDB 7 (`mongo-cervezas`) mediante `docker compose up -d` en el puerto `27017`.
+  - Implementación de `src/mongo_db.py` con las funciones `cargar_y_verificar_mongo()`, `verificar_coleccion()` y `obtener_recetas_df()` (lista para consumo directo en la Fase 4).
+  - Implementación de la interfaz gráfica modular en Flet `src/vista_mongo.py` (`construir_vista_mongo()`) para cargar, verificar y visualizar los 3 documentos de ejemplo y sus campos.
+  - Carga y verificación exitosa de los **241 documentos limpios** desde `data/cervezas_limpios.csv` hacia la base `proyecto_cervezas`, colección `recetas`.
+- **Decisiones / por qué:**
+  - Conversión explícita de valores `NaN` de pandas a `None` (`null` en BSON) y tipado numérico (`float`) de las métricas (`og`, `fg`, `abv`, `ibu`, `srm`, etc.) antes de insertar, garantizando compatibilidad directa con las gráficas de la Fase 4.
+  - Ejecución de `delete_many({})` previo a `insert_many()` en el flujo de carga para permitir pruebas repetibles desde la interfaz de Flet sin duplicar registros.
+- **Problemas y solución:**
+  - Error inicial `no configuration file provided` al ejecutar `docker compose` desde la carpeta raíz padre; resuelto posicionándose dentro de `examenU5_Tema2`.
+  - Uso de `python3` directamente en el sistema sin entorno virtual, verificando conectividad activa del puerto `27017` expuesto por Docker hacia MongoDB Compass en Debian.
+- **Evidencia (comando, salida, captura):**
+  - Comando: `python3 -m src.mongo_db` → salida `'status': 'ok', 'insertados': 241, 'total_verificado': 241`.
+  - Captura de verificación en MongoDB Compass guardada en `docs/capturas/3_4_mongo_compass.png`.
+ 
 ---
 
 ## Plantilla para próximas entradas
