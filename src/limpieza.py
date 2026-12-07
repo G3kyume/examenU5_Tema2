@@ -359,7 +359,7 @@ def limpiar(
 ) -> tuple[pd.DataFrame, dict]:
     """Ejecuta toda la Fase 2. Devuelve el DataFrame limpio y un resumen."""
     reg = Registro(log)
-    crudo = pd.read_csv(entrada, encoding="utf-8")
+    crudo = pd.read_csv(entrada, encoding="utf-8-sig")
     nulos_antes = int(crudo.isna().sum().sum())
 
     df = convertir_a_numerico(crudo, reg)

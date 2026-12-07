@@ -16,7 +16,7 @@ from src.graficas import (
 )
 from src.limpieza import limpiar
 from src.mongo_db import cargar_y_verificar_mongo, obtener_recetas_df, verificar_coleccion
-from src.scraping import CSV_CRUDO, ejecutar_scraping_cervezas
+from src.scraping import CSV_CRUDO
 
 
 RAIZ = Path(__file__).resolve().parent
@@ -53,6 +53,7 @@ def cargar_datos() -> tuple[pd.DataFrame, str]:
         return pd.read_csv(CSV_LIMPIO), "CSV limpio"
     return pd.DataFrame(), ""
 
+
 async def main(page: ft.Page):
     page.title = "BrewLab | Análisis de recetas"
     page.padding = 0
@@ -69,6 +70,9 @@ async def main(page: ft.Page):
     indice_activo = 0
     revision_vista = 0
     operaciones = set()
+    csv_origen_actual: Path | None = None
+    df_crudo_actual = pd.DataFrame()
+    df_limpio_actual: pd.DataFrame | None = None
 
     def tarjeta(contenido_tarjeta, padding=22):
         return ft.Container(
@@ -92,8 +96,8 @@ async def main(page: ft.Page):
         )
 
     def actualizar_metricas():
-        crudas = pd.read_csv(CSV_CRUDO) if CSV_CRUDO.exists() else pd.DataFrame()
-        limpias = pd.read_csv(CSV_LIMPIO) if CSV_LIMPIO.exists() else pd.DataFrame()
+        crudas = df_crudo_actual
+        limpias = df_limpio_actual if df_limpio_actual is not None else pd.DataFrame()
         cantidad_outliers = (
             int(limpias["es_outlier"].astype("string").str.lower().eq("true").sum())
             if "es_outlier" in limpias.columns
@@ -184,11 +188,50 @@ async def main(page: ft.Page):
 
         return lambda mensaje: bucle.call_soon_threadsafe(mostrar, mensaje)
 
-    def vista_scraping(e=None):
+    def mostrar_previa_limpia(preview, datos):
+        preview.controls = [
+            ft.Text("Vista previa del CSV limpio", weight=ft.FontWeight.BOLD),
+            *[ft.Text(f"{fila.titulo} · {fila.estilo}") for fila in datos.head().itertuples()],
+        ]
+
+    async def ejecutar_limpieza_actual(boton, barra, resultado, salida, previa):
+        ruta_entrada = csv_origen_actual
+        if ruta_entrada is None:
+            resultado.value = "Primero pulsa «Generar recetas» para cargar el CSV de origen."
+            page.update()
+            return
+
+        async def procesar():
+            nonlocal df_limpio_actual
+            resultado.value = "Limpieza iniciada…"
+            salida.value = ""
+            try:
+                datos, resumen = await asyncio.to_thread(
+                    limpiar,
+                    entrada=ruta_entrada,
+                    salida=CSV_LIMPIO,
+                    log=log_en_pagina(salida),
+                )
+                df_limpio_actual = datos
+                resultado.value = (
+                    f"Filas: {resumen['filas_crudas']} → {resumen['filas_limpias']}  |  "
+                    f"Familias: {resumen['familias_estilo']}  |  "
+                    f"Métricas faltantes: {resumen['nulos_metricas']}  |  "
+                    f"Outliers: {resumen['recetas_con_outlier']}"
+                )
+                mostrar_previa_limpia(previa, datos)
+                actualizar_metricas()
+            except Exception as ex:
+                resultado.value = f"Error: {ex}"
+
+        await ejecutar_operacion("limpieza", boton, barra, procesar)
+
+    def vista_carga_csv(e=None):
         salida = ft.Text(color=SECUNDARIO, selectable=True)
+        resultado = ft.Text(color=VERDE_MEDIO, weight=ft.FontWeight.BOLD, selectable=True)
         barra = ft.ProgressBar(visible=False, color=VERDE_ACENTO, bgcolor="#E7ECE8")
         tabla = ft.Column(scroll=ft.ScrollMode.AUTO)
-        boton = boton_accion("Generar o reanudar las 250 recetas", ft.Icons.PLAY_ARROW, None)
+        boton = boton_accion("Generar recetas", ft.Icons.PLAY_ARROW, None)
 
         def mostrar_csv(df):
             tabla.controls = [
@@ -212,66 +255,56 @@ async def main(page: ft.Page):
             ]
             page.update()
 
-        async def ejecutar():
-            salida.value = "Revisando el CSV y las recetas pendientes…"
+        async def cargar_recetas():
+            nonlocal csv_origen_actual, df_crudo_actual, df_limpio_actual
+            resultado.value = "Cargando recetas desde el CSV crudo…"
+            salida.value = ""
             try:
-                ruta = await asyncio.to_thread(ejecutar_scraping_cervezas, log=log_en_pagina(salida))
-                mostrar_csv(pd.read_csv(ruta))
+                datos = await asyncio.to_thread(pd.read_csv, CSV_CRUDO, encoding="utf-8-sig")
+                if datos.empty:
+                    raise ValueError("El CSV crudo no contiene recetas.")
+                csv_origen_actual = CSV_CRUDO
+                df_crudo_actual = datos
+                df_limpio_actual = None
+                mostrar_csv(datos)
+                resultado.value = f"Recetas listas: {len(datos)}. Ya puedes continuar con la limpieza."
+                tarjeta_previa.visible = True
                 actualizar_metricas()
             except Exception as ex:
-                salida.value = f"{salida.value}\nError durante el scraping: {ex}"
+                resultado.value = f"No se pudieron cargar las recetas: {ex}"
 
         async def iniciar(e=None):
-            await ejecutar_operacion("scraping", boton, barra, ejecutar)
+            await ejecutar_operacion("generacion", boton, barra, cargar_recetas)
 
-        if CSV_CRUDO.exists():
-            try:
-                mostrar_csv(pd.read_csv(CSV_CRUDO))
-            except (OSError, ValueError) as ex:
-                salida.value = f"No se pudo leer el CSV: {ex}"
         boton.on_click = iniciar
+        tarjeta_previa = tarjeta(
+            ft.Column(
+                [
+                    ft.Text("Vista previa del CSV crudo", size=17, weight=ft.FontWeight.BOLD, color=TEXTO),
+                    ft.Row([tabla], scroll=ft.ScrollMode.AUTO),
+                ],
+                spacing=12,
+            ),
+        )
+        tarjeta_previa.visible = False
         mostrar_vista(
-            "Recolección de recetas",
-            "Obtén las recetas desde la fuente y revisa una muestra del archivo generado.",
+            "Generar recetas",
+            "Pulsa el botón para cargar el CSV crudo del proyecto e iniciar el proceso desde cero.",
             [
                 tarjeta(
                     ft.Column(
                         [
-                            ft.Row(
-                                [
-                                    ft.Column(
-                                        [
-                                            ft.Text("Extracción de datos", size=18, weight=ft.FontWeight.BOLD, color=TEXTO),
-                                            texto_cuerpo(
-                                                "El proceso puede reanudarse usando el CSV existente. "
-                                                "Si ya contiene 250 recetas, no vuelve a consultar el sitio."
-                                            ),
-                                        ],
-                                        spacing=8,
-                                        expand=True,
-                                    ),
-                                    ft.Container(
-                                        content=ft.Icon(ft.Icons.CLOUD_DOWNLOAD, size=28, color=VERDE_MEDIO),
-                                        width=60,
-                                        height=60,
-                                        alignment=ft.Alignment(0, 0),
-                                        bgcolor="#EAF1EC",
-                                        border_radius=16,
-                                    ),
-                                ],
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            ),
+                            ft.Text("Inicio del proceso", size=18, weight=ft.FontWeight.BOLD, color=TEXTO),
+                            texto_cuerpo("No hay recetas cargadas. Usa el botón para comenzar."),
                             boton,
                             barra,
+                            resultado,
                             salida,
                         ],
-                        spacing=18,
+                        spacing=14,
                     )
                 ),
-                tarjeta(ft.Column([
-                    ft.Text("Vista previa del CSV", size=17, weight=ft.FontWeight.BOLD, color=TEXTO),
-                    ft.Row([tabla], scroll=ft.ScrollMode.AUTO),
-                ], spacing=12)),
+                tarjeta_previa,
             ],
         )
 
@@ -283,36 +316,9 @@ async def main(page: ft.Page):
         barra = ft.ProgressBar(visible=False, color=VERDE_ACENTO)
         previa = ft.Column()
 
-        async def ejecutar_limpieza():
-            resultado.value = "Limpieza iniciada…"
-            salida.value = ""
-            try:
-                datos, resumen = await asyncio.to_thread(limpiar, log=log_en_pagina(salida))
-                resultado.value = (
-                    f"Filas: {resumen['filas_crudas']} → {resumen['filas_limpias']}  |  "
-                    f"Familias: {resumen['familias_estilo']}  |  "
-                    f"Métricas faltantes: {resumen['nulos_metricas']}  |  "
-                    f"Outliers: {resumen['recetas_con_outlier']}"
-                )
-                mostrar_previa(datos)
-                actualizar_metricas()
-            except Exception as ex:
-                resultado.value = f"Error: {ex}"
-
-        def mostrar_previa(datos):
-            previa.controls = [
-                ft.Text("Vista previa del CSV limpio", weight=ft.FontWeight.BOLD),
-                *[ft.Text(f"{fila.titulo} · {fila.estilo}") for fila in datos.head().itertuples()],
-            ]
-
         async def limpiar_datos(e=None):
-            await ejecutar_operacion("limpieza", boton, barra, ejecutar_limpieza)
+            await ejecutar_limpieza_actual(boton, barra, resultado, salida, previa)
 
-        if CSV_LIMPIO.exists():
-            try:
-                mostrar_previa(pd.read_csv(CSV_LIMPIO))
-            except (OSError, ValueError) as ex:
-                resultado.value = f"No se pudo leer el CSV limpio: {ex}"
         boton.on_click = limpiar_datos
         mostrar_vista(
             "Preparación de datos",
@@ -345,6 +351,10 @@ async def main(page: ft.Page):
         barra = ft.ProgressBar(visible=False, color=VERDE_ACENTO)
 
         async def consultar(carga):
+            if carga and df_limpio_actual is None:
+                estado.value = "Genera las recetas y ejecuta la limpieza antes de cargar datos a MongoDB."
+                page.update()
+                return
             estado.value = "Cargando datos en MongoDB…" if carga else "Verificando MongoDB…"
             detalle.controls = []
             page.update()
@@ -408,16 +418,7 @@ async def main(page: ft.Page):
 
     async def vista_grafica(tipo: str):
         revision = revision_vista
-        mostrar_vista(tipo, "Cargando datos para la gráfica…", [ft.ProgressBar()])
-        try:
-            df, fuente = await asyncio.to_thread(cargar_datos)
-        except (OSError, ValueError) as ex:
-            if revision == revision_vista:
-                mostrar_vista(tipo, "Error al leer los datos", [texto_cuerpo(str(ex))])
-            return
-        if revision != revision_vista:
-            return
-        if df.empty:
+        if df_limpio_actual is None:
             mostrar_vista(
                 tipo,
                 "Visualización de las características del conjunto de recetas.",
@@ -426,13 +427,19 @@ async def main(page: ft.Page):
                         ft.Row(
                             [
                                 ft.Icon(ft.Icons.INFO_OUTLINE, color=DORADO, size=26),
-                                texto_cuerpo("No hay datos disponibles. Ejecuta la limpieza o carga el CSV limpio en MongoDB.", expand=True),
+                                texto_cuerpo(
+                                    "Para iniciar desde cero, carga un CSV y ejecuta la limpieza antes de abrir las gráficas.",
+                                    expand=True,
+                                ),
                             ],
                             spacing=14,
                         )
                     )
                 ],
             )
+            return
+        df, fuente = df_limpio_actual.copy(), "CSV cargado desde la interfaz"
+        if revision != revision_vista:
             return
 
         if tipo.startswith("4."):
@@ -513,7 +520,7 @@ async def main(page: ft.Page):
         )
 
     titulos_nav = [
-        "Recolección de recetas",
+        "Generar recetas",
         "Preparación de datos",
         "Almacenamiento MongoDB",
         "Distribución por estilo",
@@ -522,7 +529,7 @@ async def main(page: ft.Page):
         "Mapa de correlaciones",
     ]
     descripciones_nav = [
-        "Obtener los datos de las recetas",
+        "Cargar el CSV crudo del proyecto",
         "Limpiar y preparar el conjunto",
         "Persistir y verificar registros",
         "Comparar métricas por estilo",
@@ -539,7 +546,7 @@ async def main(page: ft.Page):
         ft.Icons.AUTO_GRAPH,
         ft.Icons.GRID_VIEW,
     ]
-    opciones = [vista_scraping, vista_limpieza, vista_mongo]
+    opciones = [vista_carga_csv, vista_limpieza, vista_mongo]
     def estilizar_nav():
         for indice, item in enumerate(elementos_nav):
             activo = indice == indice_activo
@@ -665,7 +672,7 @@ async def main(page: ft.Page):
 
     page.add(ft.Row([barra_lateral, area_principal], spacing=0, expand=True))
     estilizar_nav()
-    vista_scraping()
+    vista_carga_csv()
 
 
 if __name__ == "__main__":

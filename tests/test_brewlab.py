@@ -114,6 +114,7 @@ class ScrapingTest(unittest.TestCase):
             )
             self.assertIn("parcial", mensajes[-1])
             self.assertIn("403", mensajes[-1])
+            self.assertFalse((Path(temporal) / "crudo.csv").exists())
             sesion.get.assert_called_once()
             fabrica.return_value.__exit__.assert_called_once()
 
@@ -168,8 +169,14 @@ class LimpiezaTest(unittest.TestCase):
     def test_regresion_sin_escribir_archivos_originales(self):
         with tempfile.TemporaryDirectory() as temporal:
             ruta = Path(temporal)
-            df, resumen = limpieza.limpiar(salida=ruta / "limpio.csv", reporte=ruta / "reglas.md",
-                                          log=lambda _: None)
+            entrada = ruta / "entrada.csv"
+            pd.read_csv(limpieza.CSV_CRUDO).to_csv(entrada, index=False, encoding="utf-8-sig")
+            df, resumen = limpieza.limpiar(
+                entrada=entrada,
+                salida=ruta / "limpio.csv",
+                reporte=ruta / "reglas.md",
+                log=lambda _: None,
+            )
             self.assertEqual(resumen["filas_crudas"], 250)
             self.assertEqual(resumen["filas_eliminadas"], 9)
             self.assertEqual(resumen["familias_estilo"], 14)

@@ -8,7 +8,7 @@ Usa Python, Flet, Requests, Beautiful Soup, lxml, Pandas, NumPy, Matplotlib, Mon
 
 | Ruta | Contenido |
 |---|---|
-| `app.py` | BrewLab y sus siete vistas |
+| `app.py` | BrewLab, carga de CSV y sus siete vistas |
 | `src/` | Extracción, limpieza, carga MongoDB y gráficas |
 | `data/` | CSV de origen y CSV limpio de la entrega |
 | `entrega.ipynb` | Reglas, resultados y gráficas ejecutadas |
@@ -25,6 +25,8 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip check
 .\.venv\Scripts\python.exe app.py
 ```
+
+Al abrir, la primera vista no muestra ni procesa datos. Pulsa **Generar recetas** para cargar `data/cervezas.csv` y continuar desde la interfaz con la limpieza, las gráficas y la carga a MongoDB. La interfaz no inicia scraping ni carga resultados anteriores.
 
 Para ejecutar las fases individualmente:
 

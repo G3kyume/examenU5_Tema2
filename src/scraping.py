@@ -17,7 +17,7 @@ import random
 import re
 import time
 from pathlib import Path
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from typing import Callable
 from urllib.parse import urljoin, urlsplit
 
@@ -117,7 +117,9 @@ def peticion_segura(
             espera = _espera_429(resp.headers.get("Retry-After"), intento) if codigo == 429 else 15 * (intento + 1)
             resp.close()
             if codigo == 403:
-                raise AccesoDenegado(f"HTTP 403: acceso denegado en {url}")
+                raise AccesoDenegado(
+                    f"HTTP 403: el sitio denegó el acceso automático a {url}. Se detuvo la descarga."
+                )
             log(f"HTTP {codigo}: {url}")
             if codigo != 429 and not 500 <= codigo < 600:
                 break
@@ -332,7 +334,8 @@ def ejecutar_scraping_cervezas(
         ruta.parent.mkdir(parents=True, exist_ok=True)
         log(f"Recetas existentes: {existentes}. Objetivo: {max_recetas}.")
         try:
-            with crear_sesion() as sesion, _abrir_para_anexar(ruta, columnas) as (escritor, archivo):
+            with crear_sesion() as sesion, ExitStack() as recursos:
+                salida_csv = None
                 for pagina in range(1, paginas + paginas_extra + 1):
                     enlaces, _ = obtener_enlaces_y_estilos(sesion, paginas=pagina, desde=pagina, log=log)
                     if not enlaces:
@@ -357,6 +360,9 @@ def ejecutar_scraping_cervezas(
                             errores += 1
                             log(f"Receta omitida: ficha inaccesible o incompleta ({url}).")
                             continue
+                        if salida_csv is None:
+                            salida_csv = recursos.enter_context(_abrir_para_anexar(ruta, columnas))
+                        escritor, archivo = salida_csv
                         escritor.writerow(fila)
                         archivo.flush()
                         nuevos += 1
