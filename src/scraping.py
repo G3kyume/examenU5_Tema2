@@ -11,13 +11,15 @@ Uso:
 
 import argparse
 import csv
-import os
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import random
 import re
 import time
 from pathlib import Path
+from contextlib import contextmanager
 from typing import Callable
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -28,12 +30,6 @@ URL_LISTADO = "https://www.brewersfriend.com/homebrew-recipes/"
 RAIZ_PROYECTO = Path(__file__).resolve().parent.parent
 CSV_CRUDO = RAIZ_PROYECTO / "data" / "cervezas.csv"
 
-USER_AGENTS = [
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0",
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-]
 
 COLUMNAS = [
     "url",
@@ -55,25 +51,26 @@ COLUMNAS = [
 # ---------------------------------------------------------------------------
 # Expresiones regulares (compiladas una vez). Explicación en docs/reglas_regex.md
 # ---------------------------------------------------------------------------
+NUMERO = r"[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?![\d.,])"
 RE_METODO = re.compile(r"\b(?:All Grain|BIAB|Extract|Partial Mash)\b", re.IGNORECASE)
-RE_OG = re.compile(r"Original Gravity:\s*[\d.]+\s*(?:°P|SG)?", re.IGNORECASE)
-RE_FG = re.compile(r"Final Gravity:\s*[\d.]+\s*(?:°P|SG)?", re.IGNORECASE)
-RE_ABV = re.compile(r"ABV\s*\([^)]+\):\s*[\d.]+%?", re.IGNORECASE)
-RE_IBU = re.compile(r"IBU\s*\([^)]+\):\s*[\d.]+", re.IGNORECASE)
-RE_SRM = re.compile(r"SRM\s*\([^)]+\):\s*[\d.]+", re.IGNORECASE)
-RE_BOIL = re.compile(r"Boil Time:\s*[\d.]+\s*[a-zA-Z]+", re.IGNORECASE)
+RE_OG = re.compile(rf"Original Gravity:\s*{NUMERO}\s*(?:°\s*P(?:lato)?|SG)?", re.IGNORECASE)
+RE_FG = re.compile(rf"Final Gravity:\s*{NUMERO}\s*(?:°\s*P(?:lato)?|SG)?", re.IGNORECASE)
+RE_ABV = re.compile(rf"ABV\s*\([^)]+\):\s*{NUMERO}\s*%?", re.IGNORECASE)
+RE_IBU = re.compile(rf"IBU\s*\([^)]+\):\s*{NUMERO}", re.IGNORECASE)
+RE_SRM = re.compile(rf"(?:SRM|EBC)\s*\([^)]+\):\s*{NUMERO}(?:\s*(?:SRM|EBC)\b)?", re.IGNORECASE)
+RE_BOIL = re.compile(rf"Boil Time:\s*{NUMERO}\s*[a-zA-Z]+", re.IGNORECASE)
 RE_BATCH = re.compile(
-    r"Batch Size:\s*[\d.]+\s*(?:gallons?|liters?|litres?)", re.IGNORECASE
+    rf"Batch Size:\s*{NUMERO}\s*(?:gallons?|liters?|litres?)", re.IGNORECASE
 )
-RE_EFF = re.compile(r"Efficiency:\s*[\d.]+%", re.IGNORECASE)
+RE_EFF = re.compile(rf"Efficiency:\s*{NUMERO}\s*%", re.IGNORECASE)
 RE_ESTILO = re.compile(r"Style:\s*(.+?)\s+Boil Time:", re.IGNORECASE)
-RE_TEMP = re.compile(r"Fermentation Temp:\s*[\d.]+\s*°[CF]", re.IGNORECASE)
+RE_TEMP = re.compile(rf"Fermentation Temp:\s*{NUMERO}\s*°\s*[CF]", re.IGNORECASE)
 
 
 def crear_sesion() -> requests.Session:
     sesion = requests.Session()
     sesion.headers.update({
-        "User-Agent": random.choice(USER_AGENTS),
+        "User-Agent": "BrewLab (proyecto académico)",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": URL_LISTADO,
@@ -82,72 +79,98 @@ def crear_sesion() -> requests.Session:
     return sesion
 
 
-# Realiza una petición GET manejando automáticamente errores HTTP 429
+class AccesoDenegado(RuntimeError):
+    """El sitio rechazó el acceso y debe detenerse la extracción."""
+
+
+def _espera_429(encabezado: str | None, intento: int) -> float:
+    espera = 45 * 2 ** intento
+    if encabezado:
+        try:
+            segundos = int(encabezado)
+        except ValueError:
+            try:
+                fecha = parsedate_to_datetime(encabezado)
+                if fecha.tzinfo is None:
+                    fecha = fecha.replace(tzinfo=timezone.utc)
+                segundos = (fecha - datetime.now(timezone.utc)).total_seconds()
+            except (ValueError, TypeError, OverflowError):
+                segundos = 0
+        espera = max(espera, segundos)
+    return espera
+
+
 def peticion_segura(
     sesion: requests.Session, url: str, max_reintentos: int = 4, log: Callable = print
 ) -> tuple[requests.Response | None, requests.Session]:
-
     for intento in range(max_reintentos):
         try:
             resp = sesion.get(url, timeout=30)
-
             if resp.status_code == 200:
-                return resp, sesion
-
-            if resp.status_code == 429:
-                retry_after = resp.headers.get("Retry-After")
-                if retry_after and retry_after.isdigit():
-                    espera = int(retry_after) + random.uniform(3.0, 8.0)
-                else:
-                    espera = (45 * (2 ** intento)) + random.uniform(5.0, 15.0)
-
-                log(
-                    f"   [429] Límite de velocidad alcanzado. Pausando {espera:.0f}s "
-                    f"antes de reintentar ({intento + 1}/{max_reintentos})..."
-                )
-                time.sleep(espera)
-                sesion.close()
-                sesion = crear_sesion()
-                continue
-
-            if resp.status_code == 403:
-                log(f"   [403] Acceso denegado temporalmente en {url}. Pausando 90s...")
-                time.sleep(90)
-                sesion.close()
-                sesion = crear_sesion()
-                continue
-
-            log(f"   [HTTP {resp.status_code}] Respuesta inesperada en {url}")
-            return None, sesion
-
-        except requests.RequestException as e:
-            espera_red = 15 * (intento + 1)
-            log(f"   [Error de red] {e}. Reintentando en {espera_red}s...")
-            time.sleep(espera_red)
-
+                tipo = resp.headers.get("Content-Type", "text/html").lower()
+                if resp.text.strip() and ("html" in tipo or "xhtml" in tipo):
+                    return resp, sesion
+                resp.close()
+                log(f"Respuesta HTML vacía o inesperada: {url}")
+                break
+            codigo = resp.status_code
+            espera = _espera_429(resp.headers.get("Retry-After"), intento) if codigo == 429 else 15 * (intento + 1)
+            resp.close()
+            if codigo == 403:
+                raise AccesoDenegado(f"HTTP 403: acceso denegado en {url}")
+            log(f"HTTP {codigo}: {url}")
+            if codigo != 429 and not 500 <= codigo < 600:
+                break
+        except requests.RequestException as error:
+            espera = 15 * (intento + 1)
+            log(f"Error de conexión o tiempo de espera en {url}: {error}")
+        if intento + 1 < max_reintentos:
+            log(f"Reintento en {espera:.0f} s.")
+            time.sleep(espera)
     return None, sesion
 
 
-def cargar_urls_procesadas(archivo_csv: str | Path) -> set[str]:
-    urls_existentes = set()
-    if os.path.exists(archivo_csv) and os.path.getsize(archivo_csv) > 0:
-        with open(archivo_csv, mode="r", encoding="utf-8-sig") as f:
-            reader = csv.DictReader(f)
-            for fila in reader:
-                if fila.get("url"):
-                    urls_existentes.add(fila["url"].strip())
-    return urls_existentes
+def _url_valida(url: str) -> bool:
+    try:
+        partes = urlsplit(url)
+        return partes.scheme in {"http", "https"} and bool(partes.hostname)
+    except ValueError:
+        return False
 
+
+def cargar_urls_procesadas(archivo_csv: str | Path) -> set[str]:
+    return _estado_csv(Path(archivo_csv))[0]
+
+
+def _estado_csv(ruta: Path) -> tuple[set[str], set[str], int, list[str]]:
+    validas, vistas = set(), set()
+    duplicados = 0
+    if not ruta.exists() or not ruta.stat().st_size:
+        return validas, vistas, duplicados, COLUMNAS
+    with ruta.open(newline="", encoding="utf-8-sig") as archivo:
+        lector = csv.DictReader(archivo)
+        columnas = lector.fieldnames or []
+        if not set(COLUMNAS).issubset(columnas) or len(set(columnas)) != len(columnas):
+            raise ValueError("El CSV crudo tiene una cabecera incompatible.")
+        for fila in lector:
+            url = (fila.get("url") or "").strip()
+            if not url:
+                continue
+            duplicados += url in vistas
+            vistas.add(url)
+            hay_metrica = any((fila.get(campo) or "").strip() for campo in ("og", "fg", "abv", "ibu", "srm"))
+            if _url_valida(url) and (fila.get("titulo") or "").strip() and hay_metrica:
+                validas.add(url)
+    return validas, vistas, duplicados, columnas
 
 # Recorre la paginación HTML estática y recolecta URLs y estilos del listado.
 def obtener_enlaces_y_estilos(
-    sesion: requests.Session, paginas: int = 13, log: Callable = print
+    sesion: requests.Session, paginas: int = 13, log: Callable = print, *, desde: int = 1
 ) -> tuple[list[dict], requests.Session]:
 
     recetas_encontradas = []
-    urls_vistas = set()
 
-    for pagina in range(1, paginas + 1):
+    for pagina in range(desde, paginas + 1):
         url_pag = URL_LISTADO if pagina == 1 else f"{URL_LISTADO}page/{pagina}/"
         if pagina > 1:
             time.sleep(random.uniform(3.0, 5.0))
@@ -157,7 +180,8 @@ def obtener_enlaces_y_estilos(
             log(f"No se pudo cargar la página {pagina}, deteniendo paginación.")
             break
 
-        soup = BeautifulSoup(resp.text, "lxml")
+        with resp:
+            soup = BeautifulSoup(resp.text, "lxml")
 
         for fila in soup.find_all("tr"):
             enlace_receta = fila.find("a", href=re.compile(r"/homebrew/recipe/view/\d+/"))
@@ -165,9 +189,6 @@ def obtener_enlaces_y_estilos(
                 continue
 
             url_completa = urljoin(URL_BASE, enlace_receta["href"])
-            if url_completa in urls_vistas:
-                continue
-            urls_vistas.add(url_completa)
 
             # El sitio actual pone el estilo en otra celda de la misma fila,
             # como enlace a /styles/...; se busca primero ahí.
@@ -274,100 +295,92 @@ def extraer_campos_receta(html: str, meta_listado: dict) -> dict:
     }
 
 
-# Descarga recetas de Brewer's Friend con pausa para código 429.
+@contextmanager
+def _abrir_para_anexar(ruta: Path, columnas: list[str]):
+    nueva = not ruta.exists() or not ruta.stat().st_size
+    necesita_salto = False
+    if not nueva:
+        with ruta.open("rb") as archivo:
+            archivo.seek(-1, 2)
+            necesita_salto = archivo.read(1) not in {b"\n", b"\r"}
+    with ruta.open("a", newline="", encoding="utf-8") as archivo:
+        if necesita_salto:
+            archivo.write("\n")
+        escritor = csv.DictWriter(archivo, fieldnames=columnas)
+        if nueva:
+            escritor.writeheader()
+        yield escritor, archivo
+
+
 def ejecutar_scraping_cervezas(
     paginas: int = 13,
     max_recetas: int = 250,
     archivo_salida: str | Path = CSV_CRUDO,
     log: Callable = print,
+    *,
+    paginas_extra: int = 12,
 ) -> Path:
-    """Genera (o reanuda) el CSV crudo. `log` permite redirigir mensajes a la UI."""
-    if max_recetas < 1:
-        raise ValueError("max_recetas debe ser mayor que cero.")
-
-    archivo_salida = Path(archivo_salida)
-    archivo_salida.parent.mkdir(parents=True, exist_ok=True)
-
-    registros_existentes = []
-    urls_ya_guardadas = set()
-    if archivo_salida.exists() and archivo_salida.stat().st_size > 0:
-        with open(archivo_salida, mode="r", newline="", encoding="utf-8-sig") as f_csv:
-            for fila in csv.DictReader(f_csv):
-                url = (fila.get("url") or "").strip()
-                if url and url not in urls_ya_guardadas:
-                    fila["url"] = url
-                    urls_ya_guardadas.add(url)
-                    registros_existentes.append(fila)
-
-    registros_existentes = registros_existentes[:max_recetas]
-
-    def escribir_registros_existentes() -> None:
-        with open(archivo_salida, mode="w", newline="", encoding="utf-8") as f_csv:
-            writer = csv.DictWriter(f_csv, fieldnames=COLUMNAS, extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows(registros_existentes)
-
-    if len(registros_existentes) >= max_recetas:
-        escribir_registros_existentes()
-        log(
-            f"Objetivo alcanzado: se conservaron exactamente {max_recetas} recetas "
-            f"en '{archivo_salida.name}'. No se hicieron nuevas solicitudes."
-        )
-        return archivo_salida
-
-    if registros_existentes:
-        log(
-            f"Reanudando extracción: {len(registros_existentes)} recetas existentes; "
-            f"faltan {max_recetas - len(registros_existentes)} para llegar a {max_recetas}."
-        )
-
-    sesion = crear_sesion()
-    log("Recolectando enlaces del catálogo de recetas...")
-    lista_meta, sesion = obtener_enlaces_y_estilos(sesion, paginas=paginas, log=log)
-    lista_meta = lista_meta[:max_recetas]
-
-    cupos_disponibles = max_recetas - len(registros_existentes)
-    pendientes = [
-        m for m in lista_meta if m["url"] not in urls_ya_guardadas
-    ][:cupos_disponibles]
-    log(
-        f"Objetivo: {max_recetas} recetas. "
-        f"{len(registros_existentes)} existentes y {len(pendientes)} pendientes."
-    )
-
-    escribir_registros_existentes()
-    with open(archivo_salida, mode="a", newline="", encoding="utf-8") as f_csv:
-        writer = csv.DictWriter(f_csv, fieldnames=COLUMNAS)
-
-        for idx, meta in enumerate(pendientes, start=1):
-            time.sleep(random.uniform(3.5, 6.5))
-
-            if idx > 1 and (idx - 1) % 25 == 0:
-                pausa_lote = random.uniform(15.0, 25.0)
-                log(f"--- Pausa preventiva de {pausa_lote:.0f}s tras 25 peticiones ---")
-                time.sleep(pausa_lote)
-
-            resp, sesion = peticion_segura(sesion, meta["url"], log=log)
-            if not resp:
-                log(f"[{idx}/{len(pendientes)}] Omitida tras agotar reintentos: {meta['url']}")
-                continue
-
-            fila = extraer_campos_receta(resp.text, meta)
-            writer.writerow(fila)
-            f_csv.flush()
-            log(f"[{idx}/{len(pendientes)}] Guardada -> {fila['titulo']} ({fila['estilo']})")
-
-    sesion.close()
-    log(f"Scraping terminado. Archivo: {archivo_salida}")
-    return archivo_salida
-
+    """Anexa recetas exitosas y conserva intactas las filas ya guardadas."""
+    if max_recetas < 1 or paginas < 1 or paginas_extra < 0:
+        raise ValueError("Se requieren cantidades positivas y páginas extra no negativas.")
+    ruta = Path(archivo_salida)
+    validas, vistas, duplicados, columnas = _estado_csv(ruta)
+    existentes = len(validas)
+    nuevos = errores = 0
+    motivo = f"Se agotó el límite de {paginas + paginas_extra} páginas."
+    if existentes < max_recetas:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        log(f"Recetas existentes: {existentes}. Objetivo: {max_recetas}.")
+        try:
+            with crear_sesion() as sesion, _abrir_para_anexar(ruta, columnas) as (escritor, archivo):
+                for pagina in range(1, paginas + paginas_extra + 1):
+                    enlaces, _ = obtener_enlaces_y_estilos(sesion, paginas=pagina, desde=pagina, log=log)
+                    if not enlaces:
+                        motivo = f"La página {pagina} no proporcionó enlaces de recetas."
+                        errores += 1
+                        break
+                    for meta in enlaces:
+                        url = meta["url"]
+                        if url in vistas:
+                            duplicados += 1
+                            continue
+                        vistas.add(url)
+                        time.sleep(random.uniform(3.5, 6.5))
+                        resp, _ = peticion_segura(sesion, url, log=log)
+                        fila = None
+                        if resp is not None:
+                            with resp:
+                                fila = extraer_campos_receta(resp.text, meta)
+                        if not fila or not fila["titulo"] or not any(
+                            fila[campo] for campo in ("og", "fg", "abv", "ibu", "srm")
+                        ):
+                            errores += 1
+                            log(f"Receta omitida: ficha inaccesible o incompleta ({url}).")
+                            continue
+                        escritor.writerow(fila)
+                        archivo.flush()
+                        nuevos += 1
+                        log(f"[{existentes + nuevos}/{max_recetas}] Guardada: {fila['titulo']}")
+                        if existentes + nuevos >= max_recetas:
+                            break
+                    if existentes + nuevos >= max_recetas:
+                        break
+        except AccesoDenegado as error:
+            errores += 1
+            motivo = str(error)
+    total = existentes + nuevos
+    estado = "completo" if total >= max_recetas else f"parcial ({motivo})"
+    log(f"Scraping {estado}. Existentes: {existentes}; nuevos: {nuevos}; "
+        f"errores: {errores}; duplicados: {duplicados}; total válido: {total}/{max_recetas}.")
+    return ruta
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Scraping de recetas de cerveza")
     parser.add_argument("--paginas", type=int, default=13)
     parser.add_argument("--max", type=int, default=250, dest="max_recetas")
+    parser.add_argument("--paginas-extra", type=int, default=12)
     parser.add_argument("--salida", default=str(CSV_CRUDO))
     args = parser.parse_args()
     ejecutar_scraping_cervezas(
-        paginas=args.paginas, max_recetas=args.max_recetas, archivo_salida=args.salida
+        paginas=args.paginas, max_recetas=args.max_recetas, archivo_salida=args.salida, paginas_extra=args.paginas_extra
     )

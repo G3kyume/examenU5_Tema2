@@ -1,5 +1,6 @@
 """Aplicacion Flet de la practica. Ejecutar: python app.py"""
 
+import asyncio
 from io import BytesIO
 from pathlib import Path
 
@@ -33,33 +34,26 @@ BORDES = "#E4EAE5"
 
 
 def figura_a_imagen(figura) -> ft.Image:
-    buffer = BytesIO()
-    figura.savefig(
-        buffer,
-        format="png",
-        dpi=140,
-        bbox_inches="tight",
-        facecolor=BLANCO,
-    )
-    buffer.seek(0)
-    imagen = ft.Image(src=buffer.getvalue(), fit=ft.BoxFit.CONTAIN, expand=True)
-    figura.clear()
-    return imagen
+    try:
+        with BytesIO() as buffer:
+            figura.savefig(buffer, format="png", dpi=140, bbox_inches="tight", facecolor=BLANCO)
+            return ft.Image(src=buffer.getvalue(), fit=ft.BoxFit.CONTAIN, expand=True)
+    finally:
+        figura.clear()
 
 
-def cargar_datos() -> pd.DataFrame:
+def cargar_datos() -> tuple[pd.DataFrame, str]:
     try:
         df = obtener_recetas_df()
         if not df.empty:
-            return df
+            return df, "MongoDB"
     except Exception as ex:
         print(f"MongoDB no disponible; usando el CSV limpio como respaldo: {ex}")
     if CSV_LIMPIO.exists():
-        return pd.read_csv(CSV_LIMPIO)
-    return pd.DataFrame()
+        return pd.read_csv(CSV_LIMPIO), "CSV limpio"
+    return pd.DataFrame(), ""
 
-
-def main(page: ft.Page):
+async def main(page: ft.Page):
     page.title = "BrewLab | Análisis de recetas"
     page.padding = 0
     page.bgcolor = FONDO
@@ -73,6 +67,8 @@ def main(page: ft.Page):
     tarjetas_metricas = []
     elementos_nav = []
     indice_activo = 0
+    revision_vista = 0
+    operaciones = set()
 
     def tarjeta(contenido_tarjeta, padding=22):
         return ft.Container(
@@ -99,7 +95,7 @@ def main(page: ft.Page):
         crudas = pd.read_csv(CSV_CRUDO) if CSV_CRUDO.exists() else pd.DataFrame()
         limpias = pd.read_csv(CSV_LIMPIO) if CSV_LIMPIO.exists() else pd.DataFrame()
         cantidad_outliers = (
-            int(limpias["es_outlier"].fillna(False).astype(bool).sum())
+            int(limpias["es_outlier"].astype("string").str.lower().eq("true").sum())
             if "es_outlier" in limpias.columns
             else 0
         )
@@ -166,15 +162,33 @@ def main(page: ft.Page):
         contenido.controls = list(controles)
         page.update()
 
+    async def ejecutar_operacion(clave, boton, barra, operacion):
+        if clave in operaciones:
+            return
+        operaciones.add(clave)
+        boton.disabled = barra.visible = True
+        page.update()
+        try:
+            await operacion()
+        finally:
+            operaciones.remove(clave)
+            boton.disabled = barra.visible = False
+            page.update()
+
+    def log_en_pagina(salida):
+        bucle = asyncio.get_running_loop()
+
+        def mostrar(mensaje):
+            salida.value = f"{salida.value}\n{mensaje}" if salida.value else mensaje
+            page.update()
+
+        return lambda mensaje: bucle.call_soon_threadsafe(mostrar, mensaje)
+
     def vista_scraping(e=None):
         salida = ft.Text(color=SECUNDARIO, selectable=True)
         barra = ft.ProgressBar(visible=False, color=VERDE_ACENTO, bgcolor="#E7ECE8")
         tabla = ft.Column(scroll=ft.ScrollMode.AUTO)
         boton = boton_accion("Generar o reanudar las 250 recetas", ft.Icons.PLAY_ARROW, None)
-
-        def actualizar_log(mensaje):
-            salida.value = f"{salida.value}\n{mensaje}" if salida.value else mensaje
-            page.update()
 
         def mostrar_csv(df):
             tabla.controls = [
@@ -182,7 +196,11 @@ def main(page: ft.Page):
                     columns=[ft.DataColumn(ft.Text(c, weight=ft.FontWeight.BOLD)) for c in df.columns[:8]],
                     rows=[
                         ft.DataRow(
-                            cells=[ft.DataCell(ft.Text(str(fila[c])[:40])) for c in df.columns[:8]]
+                            cells=[ft.DataCell(ft.Text(
+                                "" if pd.isna(fila[c]) else str(fila[c]),
+                                width=230 if c == "url" else 130,
+                                max_lines=2, overflow=ft.TextOverflow.ELLIPSIS,
+                            )) for c in df.columns[:8]]
                         )
                         for _, fila in df.head(10).iterrows()
                     ],
@@ -194,47 +212,23 @@ def main(page: ft.Page):
             ]
             page.update()
 
-        def ejecutar():
+        async def ejecutar():
+            salida.value = "Revisando el CSV y las recetas pendientes…"
             try:
-                ruta = ejecutar_scraping_cervezas(log=actualizar_log)
-                df = pd.read_csv(ruta)
-                mostrar_csv(df)
-                actualizar_log(f"Scraping terminado: {len(df)} recetas en {ruta.name}.")
+                ruta = await asyncio.to_thread(ejecutar_scraping_cervezas, log=log_en_pagina(salida))
+                mostrar_csv(pd.read_csv(ruta))
                 actualizar_metricas()
             except Exception as ex:
-                actualizar_log(f"Error durante el scraping: {ex}")
-            finally:
-                barra.visible = False
-                boton.disabled = False
-                page.update()
+                salida.value = f"{salida.value}\nError durante el scraping: {ex}"
 
-        def iniciar(e=None):
-            df_existente = None
-            if CSV_CRUDO.exists():
-                df_existente = pd.read_csv(CSV_CRUDO)
-                if len(df_existente) == 250:
-                    salida.value = (
-                        "El CSV ya contiene 250 recetas; se muestra el archivo existente "
-                        "sin repetir las solicitudes al sitio."
-                    )
-                    mostrar_csv(df_existente)
-                    return
+        async def iniciar(e=None):
+            await ejecutar_operacion("scraping", boton, barra, ejecutar)
 
-            boton.disabled = True
-            barra.visible = True
-            if CSV_CRUDO.exists() and len(df_existente) > 250:
-                salida.value = (
-                    f"El CSV tiene {len(df_existente)} filas; se ajustará al límite "
-                    "de 250 recetas sin volver a descargar datos."
-                )
-            else:
-                salida.value = (
-                    "Scraping iniciado. Puede tardar varios minutos; "
-                    "el progreso aparecerá aquí."
-                )
-            page.update()
-            page.run_thread(ejecutar)
-
+        if CSV_CRUDO.exists():
+            try:
+                mostrar_csv(pd.read_csv(CSV_CRUDO))
+            except (OSError, ValueError) as ex:
+                salida.value = f"No se pudo leer el CSV: {ex}"
         boton.on_click = iniciar
         mostrar_vista(
             "Recolección de recetas",
@@ -274,7 +268,10 @@ def main(page: ft.Page):
                         spacing=18,
                     )
                 ),
-                tarjeta(ft.Column([ft.Text("Vista previa del CSV", size=17, weight=ft.FontWeight.BOLD, color=TEXTO), tabla], spacing=12)),
+                tarjeta(ft.Column([
+                    ft.Text("Vista previa del CSV", size=17, weight=ft.FontWeight.BOLD, color=TEXTO),
+                    ft.Row([tabla], scroll=ft.ScrollMode.AUTO),
+                ], spacing=12)),
             ],
         )
 
@@ -283,33 +280,39 @@ def main(page: ft.Page):
         resultado = ft.Text(color=VERDE_MEDIO, weight=ft.FontWeight.BOLD, selectable=True)
         boton = boton_accion("Ejecutar limpieza", ft.Icons.CLEANING_SERVICES, None)
 
-        def ejecutar_limpieza():
-            try:
-                def registrar(mensaje):
-                    salida.value = f"{salida.value}\n{mensaje}" if salida.value else mensaje
-                    page.update()
+        barra = ft.ProgressBar(visible=False, color=VERDE_ACENTO)
+        previa = ft.Column()
 
-                _, resumen = limpiar(log=registrar)
+        async def ejecutar_limpieza():
+            resultado.value = "Limpieza iniciada…"
+            salida.value = ""
+            try:
+                datos, resumen = await asyncio.to_thread(limpiar, log=log_en_pagina(salida))
                 resultado.value = (
                     f"Filas: {resumen['filas_crudas']} → {resumen['filas_limpias']}  |  "
                     f"Familias: {resumen['familias_estilo']}  |  "
-                    f"Nulos después: {resumen['nulos_despues']}  |  "
+                    f"Métricas faltantes: {resumen['nulos_metricas']}  |  "
                     f"Outliers: {resumen['recetas_con_outlier']}"
                 )
+                mostrar_previa(datos)
                 actualizar_metricas()
             except Exception as ex:
                 resultado.value = f"Error: {ex}"
-            finally:
-                boton.disabled = False
-                page.update()
 
-        def limpiar_datos(e=None):
-            boton.disabled = True
-            resultado.value = "Limpieza iniciada..."
-            salida.value = ""
-            page.update()
-            page.run_thread(ejecutar_limpieza)
+        def mostrar_previa(datos):
+            previa.controls = [
+                ft.Text("Vista previa del CSV limpio", weight=ft.FontWeight.BOLD),
+                *[ft.Text(f"{fila.titulo} · {fila.estilo}") for fila in datos.head().itertuples()],
+            ]
 
+        async def limpiar_datos(e=None):
+            await ejecutar_operacion("limpieza", boton, barra, ejecutar_limpieza)
+
+        if CSV_LIMPIO.exists():
+            try:
+                mostrar_previa(pd.read_csv(CSV_LIMPIO))
+            except (OSError, ValueError) as ex:
+                resultado.value = f"No se pudo leer el CSV limpio: {ex}"
         boton.on_click = limpiar_datos
         mostrar_vista(
             "Preparación de datos",
@@ -321,7 +324,9 @@ def main(page: ft.Page):
                             ft.Text("Pipeline de limpieza", size=18, weight=ft.FontWeight.BOLD, color=TEXTO),
                             texto_cuerpo("Ejecuta las reglas de preprocesamiento y genera el conjunto limpio para las siguientes etapas."),
                             boton,
+                            barra,
                             resultado,
+                            previa,
                             ft.Divider(color=BORDES, height=1),
                             salida,
                         ],
@@ -337,76 +342,47 @@ def main(page: ft.Page):
         boton_cargar = boton_accion("Cargar CSV limpio", ft.Icons.UPLOAD_FILE, None)
         boton_verificar = boton_accion("Verificar colección", ft.Icons.REFRESH, None, primario=False)
 
-        def cargar_en_segundo_plano():
+        barra = ft.ProgressBar(visible=False, color=VERDE_ACENTO)
+
+        async def consultar(carga):
+            estado.value = "Cargando datos en MongoDB…" if carga else "Verificando MongoDB…"
+            detalle.controls = []
+            page.update()
             try:
-                resultado = cargar_y_verificar_mongo()
-                if resultado.get("status") == "error":
-                    estado.value = f"Error MongoDB: {resultado['mensaje']}"
-                    detalle.controls = [
-                        texto_cuerpo(
-                            "Inicia MongoDB como servicio de Windows o con Docker: docker compose up -d",
-                            color=SECUNDARIO,
-                        )
-                    ]
-                    return
-                estado.value = (
-                    f"Total: {resultado['total_verificado']} documentos; "
-                    f"insertados: {resultado['insertados']}"
-                )
+                funcion = cargar_y_verificar_mongo if carga else verificar_coleccion
+                resultado = await asyncio.to_thread(funcion)
+                if resultado["status"] != "ok":
+                    raise RuntimeError(resultado["mensaje"])
+                estado.value = f"Conexión disponible. Total: {resultado['total_verificado']} documentos."
+                if carga:
+                    estado.value += (
+                        f" Recibidos: {resultado['recibidos']}. Insertados: {resultado['insertados']}. "
+                        f"Actualizados: {resultado['actualizados']}. Sin cambios: {resultado['sin_cambios']}."
+                    )
                 detalle.controls = [
                     texto_cuerpo("Campos: " + ", ".join(resultado["campos"])),
-                    texto_cuerpo("Documentos de ejemplo:", weight=ft.FontWeight.BOLD),
+                    texto_cuerpo("Tipos BSON: " + ", ".join(
+                        f"{campo.upper()} ({', '.join(tipos)})"
+                        for campo, tipos in resultado["tipos_bson"].items()
+                    )),
+                    texto_cuerpo("Documentos de ejemplo", weight=ft.FontWeight.BOLD),
                     *[
                         ft.Container(
                             ft.Text(str(doc), selectable=True, size=12, color=TEXTO),
-                            padding=12,
-                            bgcolor="#F5F7F5",
-                            border_radius=10,
+                            padding=12, bgcolor="#F5F7F5", border_radius=10,
                         )
                         for doc in resultado["ejemplos"]
                     ],
                 ]
+                actualizar_metricas()
             except Exception as ex:
                 estado.value = f"Error MongoDB: {ex}"
-                detalle.controls = [
-                    texto_cuerpo("Inicia el servicio MongoDB o ejecuta: docker compose up -d", color=SECUNDARIO)
-                ]
-            finally:
-                boton_cargar.disabled = False
-                page.update()
 
-        def cargar(e=None):
-            boton_cargar.disabled = True
-            estado.value = "Cargando datos en MongoDB..."
-            page.update()
-            page.run_thread(cargar_en_segundo_plano)
+        async def cargar(e=None):
+            await ejecutar_operacion("mongo", boton_cargar, barra, lambda: consultar(True))
 
-        def verificar_en_segundo_plano():
-            try:
-                resultado = verificar_coleccion()
-                if resultado.get("status") == "error":
-                    estado.value = f"Error MongoDB: {resultado['mensaje']}"
-                    detalle.controls = [
-                        texto_cuerpo(
-                            "Inicia MongoDB como servicio de Windows o con Docker: docker compose up -d",
-                            color=SECUNDARIO,
-                        )
-                    ]
-                    return
-                estado.value = f"Verificación: {resultado['total_verificado']} documentos"
-                detalle.controls = [texto_cuerpo("Campos: " + ", ".join(resultado["campos"]))]
-            except Exception as ex:
-                estado.value = f"Error MongoDB: {ex}"
-            finally:
-                boton_verificar.disabled = False
-                page.update()
-
-        def verificar(e=None):
-            boton_verificar.disabled = True
-            estado.value = "Verificando MongoDB..."
-            page.update()
-            page.run_thread(verificar_en_segundo_plano)
-
+        async def verificar(e=None):
+            await ejecutar_operacion("mongo", boton_verificar, barra, lambda: consultar(False))
         boton_cargar.on_click = cargar
         boton_verificar.on_click = verificar
         mostrar_vista(
@@ -419,6 +395,7 @@ def main(page: ft.Page):
                             ft.Text("Administración de la colección", size=18, weight=ft.FontWeight.BOLD, color=TEXTO),
                             texto_cuerpo("Base de datos: proyecto_cervezas  ·  Colección: recetas", color=SECUNDARIO),
                             ft.Row([boton_cargar, boton_verificar], wrap=True, spacing=10),
+                            barra,
                             estado,
                             ft.Divider(color=BORDES, height=1),
                             detalle,
@@ -429,8 +406,17 @@ def main(page: ft.Page):
             ],
         )
 
-    def vista_grafica(tipo: str):
-        df = cargar_datos()
+    async def vista_grafica(tipo: str):
+        revision = revision_vista
+        mostrar_vista(tipo, "Cargando datos para la gráfica…", [ft.ProgressBar()])
+        try:
+            df, fuente = await asyncio.to_thread(cargar_datos)
+        except (OSError, ValueError) as ex:
+            if revision == revision_vista:
+                mostrar_vista(tipo, "Error al leer los datos", [texto_cuerpo(str(ex))])
+            return
+        if revision != revision_vista:
+            return
         if df.empty:
             mostrar_vista(
                 tipo,
@@ -458,18 +444,24 @@ def main(page: ft.Page):
                 color=SECUNDARIO,
             )
 
-            def actualizar_box(valor):
+            async def actualizar_box(valor):
                 imagen_actualizada = figura_a_imagen(boxplot_por_estilo(df, valor))
                 imagen.src = imagen_actualizada.src
                 indicador.value = f"Variable graficada: {valor.upper()} — {DEFINICIONES_METRICAS[valor]}"
                 page.update()
 
+            def seleccionar_metrica(valor):
+                async def manejar(e):
+                    await actualizar_box(valor)
+
+                return manejar
+
             selector = ft.Row(
                 [
                     ft.Text("Métrica", size=13, weight=ft.FontWeight.BOLD, color=TEXTO),
-                    boton_accion("IBU", ft.Icons.BAR_CHART, lambda e: actualizar_box("ibu"), primario=False),
-                    boton_accion("ABV", ft.Icons.BAR_CHART, lambda e: actualizar_box("abv"), primario=False),
-                    boton_accion("SRM", ft.Icons.BAR_CHART, lambda e: actualizar_box("srm"), primario=False),
+                    boton_accion("IBU", ft.Icons.BAR_CHART, seleccionar_metrica("ibu"), primario=False),
+                    boton_accion("ABV", ft.Icons.BAR_CHART, seleccionar_metrica("abv"), primario=False),
+                    boton_accion("SRM", ft.Icons.BAR_CHART, seleccionar_metrica("srm"), primario=False),
                 ],
                 wrap=True,
                 spacing=8,
@@ -517,7 +509,7 @@ def main(page: ft.Page):
         mostrar_vista(
             titulo,
             descripcion,
-            [tarjeta(ft.Column(controles, spacing=14))],
+            [tarjeta(ft.Column([texto_cuerpo(f"Fuente: {fuente}", color=SECUNDARIO), *controles], spacing=14))],
         )
 
     titulos_nav = [
@@ -547,16 +539,7 @@ def main(page: ft.Page):
         ft.Icons.AUTO_GRAPH,
         ft.Icons.GRID_VIEW,
     ]
-    opciones = [
-        vista_scraping,
-        vista_limpieza,
-        vista_mongo,
-        lambda: vista_grafica("4. Boxplots de IBU, ABV y SRM"),
-        lambda: vista_grafica("5. Separabilidad: SRM vs IBU"),
-        lambda: vista_grafica("6. Cantidad de recetas por estilo"),
-        lambda: vista_grafica("7. Mapa de correlación"),
-    ]
-
+    opciones = [vista_scraping, vista_limpieza, vista_mongo]
     def estilizar_nav():
         for indice, item in enumerate(elementos_nav):
             activo = indice == indice_activo
@@ -565,11 +548,21 @@ def main(page: ft.Page):
             item.content.controls[1].controls[0].color = BLANCO if activo else "#E1E9E3"
             item.content.controls[1].controls[1].color = "#B8C9BF" if activo else "#85958C"
 
-    def seleccionar_vista(indice):
-        nonlocal indice_activo
+    async def seleccionar_vista(indice):
+        nonlocal indice_activo, revision_vista
+        revision_vista += 1
         indice_activo = indice
         estilizar_nav()
-        opciones[indice]()
+        if indice < len(opciones):
+            opciones[indice]()
+        else:
+            await vista_grafica(f"{indice + 1}. {titulos_nav[indice]}")
+
+    def seleccionar_al_pulsar(indice):
+        async def manejar(e):
+            await seleccionar_vista(indice)
+
+        return manejar
 
     for indice, (etiqueta, descripcion, icono) in enumerate(
         zip(titulos_nav, descripciones_nav, iconos_nav)
@@ -592,7 +585,7 @@ def main(page: ft.Page):
             padding=12,
             border_radius=12,
             bgcolor=VERDE_OSCURO,
-            on_click=lambda e, i=indice: seleccionar_vista(i),
+            on_click=seleccionar_al_pulsar(indice),
         )
         elementos_nav.append(elemento)
 
@@ -610,13 +603,7 @@ def main(page: ft.Page):
                 ft.Row(
                     [
                         logo,
-                        ft.Column(
-                            [
-                                ft.Text("BREWLAB", size=17, weight=ft.FontWeight.BOLD, color=BLANCO),
-                                ft.Text("RECIPE ANALYTICS", size=9, color="#A9B7AF"),
-                            ],
-                            spacing=2,
-                        ),
+                        ft.Text("BREWLAB", size=17, weight=ft.FontWeight.BOLD, color=BLANCO),
                     ],
                     spacing=11,
                 ),

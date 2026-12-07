@@ -40,3 +40,13 @@ storage/
 # ---------- Datos ----------
 # Los CSV de data/ SÍ se versionan (entregables). Se ignoran solo pruebas locales:
 data/prueba*.csv
+
+# Herramientas y archivos locales de entorno
+.venv-tools/
+.env.*
+!.env.example
+credentials.json
+credentials*.json
+secrets.json
+*.pem
+*.key

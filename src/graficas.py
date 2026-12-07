@@ -1,9 +1,7 @@
 """Fase 4: graficas descriptivas con matplotlib."""
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+from matplotlib import colormaps
+from matplotlib.figure import Figure
 import pandas as pd
 
 
@@ -28,27 +26,45 @@ GRIS_TEXTO = "#526159"
 GRIS_REJILLA = "#E4EAE5"
 
 
+def _datos(df: pd.DataFrame, columnas: list[str]) -> pd.DataFrame:
+    datos = df.reindex(columns=columnas).copy()
+    for columna in columnas:
+        if columna != "estilo":
+            datos[columna] = pd.to_numeric(datos[columna], errors="coerce").replace(
+                [float("inf"), float("-inf")], float("nan")
+            )
+    return datos
+
+
+def _sin_datos(ax, mensaje: str = "Sin datos válidos para esta gráfica") -> None:
+    ax.text(0.5, 0.5, mensaje, ha="center", va="center", transform=ax.transAxes,
+            color=GRIS_TEXTO)
+
+
 def boxplot_por_estilo(df: pd.DataFrame, metrica: str = "ibu"):
     if metrica not in METRICAS:
         raise ValueError(f"metrica debe ser una de: {METRICAS}")
-    datos = df[df["estilo"].notna()].copy()
+    datos = _datos(df, ["estilo", metrica]).dropna()
     familias = sorted(datos["estilo"].unique())
     grupos = [datos.loc[datos["estilo"] == estilo, metrica].dropna() for estilo in familias]
 
-    fig, ax = plt.subplots(figsize=(12, 6))
-    cajas = ax.boxplot(
-        grupos,
-        tick_labels=familias,
-        vert=True,
-        patch_artist=True,
-        medianprops={"color": DORADO, "linewidth": 2},
-        whiskerprops={"color": VERDE_OSCURO},
-        capprops={"color": VERDE_OSCURO},
-        flierprops={"markerfacecolor": DORADO, "markeredgecolor": DORADO, "alpha": 0.65},
-    )
-    for caja in cajas["boxes"]:
-        caja.set(facecolor="#DDE9E0", edgecolor=VERDE_ACENTO, linewidth=1.2)
-    ax.set_title(f"Distribucion de {metrica.upper()} por familia de estilo", color=VERDE_OSCURO, pad=14)
+    fig = Figure(figsize=(12, 6))
+    ax = fig.subplots()
+    if grupos:
+        cajas = ax.boxplot(
+            grupos,
+            tick_labels=familias,
+            patch_artist=True,
+            medianprops={"color": DORADO, "linewidth": 2},
+            whiskerprops={"color": VERDE_OSCURO},
+            capprops={"color": VERDE_OSCURO},
+            flierprops={"markerfacecolor": DORADO, "markeredgecolor": DORADO, "alpha": 0.65},
+        )
+        for caja in cajas["boxes"]:
+            caja.set(facecolor="#DDE9E0", edgecolor=VERDE_ACENTO, linewidth=1.2)
+    else:
+        _sin_datos(ax)
+    ax.set_title(f"Distribución de {metrica.upper()} por familia de estilo", color=VERDE_OSCURO, pad=14)
     ax.set_xlabel("Estilo", color=GRIS_TEXTO)
     ax.set_ylabel(ETIQUETAS_EJE[metrica], color=GRIS_TEXTO)
     ax.tick_params(axis="x", rotation=45, colors=GRIS_TEXTO)
@@ -60,14 +76,16 @@ def boxplot_por_estilo(df: pd.DataFrame, metrica: str = "ibu"):
 
 
 def scatter_srm_ibu(df: pd.DataFrame):
-    datos = df.dropna(subset=["srm", "ibu", "estilo"]).copy()
-    fig, ax = plt.subplots(figsize=(11, 7))
+    datos = _datos(df, ["srm", "ibu", "estilo"]).dropna()
+    fig = Figure(figsize=(11, 7))
+    ax = fig.subplots()
     grupos = list(datos.groupby("estilo"))
-    colores = plt.get_cmap("tab20")(range(len(grupos)))
+    paleta = colormaps["tab20"].resampled(max(20, len(grupos)))
+    colores = paleta(range(len(grupos)))
     for (estilo, grupo), color in zip(grupos, colores):
         ax.scatter(
-            grupo["ibu"],
             grupo["srm"],
+            grupo["ibu"],
             s=48,
             alpha=0.78,
             label=estilo,
@@ -76,32 +94,39 @@ def scatter_srm_ibu(df: pd.DataFrame):
             linewidths=0.45,
         )
     ax.set_title("Color (SRM) vs. amargor (IBU)", color=VERDE_OSCURO, pad=14)
-    ax.set_xlabel(f"{ETIQUETAS_EJE['ibu']} - amargor", color=GRIS_TEXTO)
-    ax.set_ylabel(ETIQUETAS_EJE["srm"], color=GRIS_TEXTO)
+    ax.set_xlabel(ETIQUETAS_EJE["srm"], color=GRIS_TEXTO)
+    ax.set_ylabel(ETIQUETAS_EJE["ibu"], color=GRIS_TEXTO)
     ax.tick_params(colors=GRIS_TEXTO)
     ax.grid(color=GRIS_REJILLA, linewidth=0.9)
     ax.set_axisbelow(True)
-    ax.legend(
-        title="Estilo",
-        bbox_to_anchor=(1.02, 1),
-        loc="upper left",
-        fontsize=8,
-        frameon=False,
-        title_fontsize=9,
-    )
+    if grupos:
+        ax.legend(
+            title="Estilo",
+            bbox_to_anchor=(1.02, 1),
+            loc="upper left",
+            fontsize=8,
+            frameon=False,
+            title_fontsize=9,
+        )
+    else:
+        _sin_datos(ax)
     fig.tight_layout()
     return fig
 
 
 def barras_por_estilo(df: pd.DataFrame):
-    conteos = df["estilo"].value_counts().sort_values(ascending=True)
-    fig, ax = plt.subplots(figsize=(10, 7))
+    conteos = _datos(df, ["estilo"])["estilo"].value_counts().sort_values(ascending=True)
+    fig = Figure(figsize=(10, 7))
+    ax = fig.subplots()
     colores = [VERDE_ACENTO] * len(conteos)
     if colores:
         colores[-1] = DORADO
-    ax.barh(conteos.index, conteos.values, color=colores, height=0.72)
+    if conteos.empty:
+        _sin_datos(ax)
+    else:
+        ax.barh(conteos.index, conteos.values, color=colores, height=0.72)
     ax.set_title("Cantidad de recetas por familia de estilo", color=VERDE_OSCURO, pad=14)
-    ax.set_xlabel("Numero de recetas", color=GRIS_TEXTO)
+    ax.set_xlabel("Número de recetas", color=GRIS_TEXTO)
     ax.set_ylabel("Estilo", color=GRIS_TEXTO)
     ax.tick_params(colors=GRIS_TEXTO)
     ax.grid(axis="x", color=GRIS_REJILLA, linewidth=0.9)
@@ -113,17 +138,21 @@ def barras_por_estilo(df: pd.DataFrame):
 
 
 def heatmap_correlacion(df: pd.DataFrame):
-    columnas = [c for c in CORRELACION if c in df.columns]
-    correlacion = df[columnas].corr(numeric_only=True)
-    fig, ax = plt.subplots(figsize=(8, 7))
+    correlacion = _datos(df, CORRELACION).corr(min_periods=2)
+    fig = Figure(figsize=(8, 7))
+    ax = fig.subplots()
+    if correlacion.isna().all().all():
+        ax.set_title("Mapa de correlación entre variables", color=VERDE_OSCURO, pad=14)
+        _sin_datos(ax, "Datos insuficientes para calcular la correlación")
+        return fig
     imagen = ax.imshow(correlacion, cmap="RdYlGn", vmin=-1, vmax=1)
     ax.set_xticks(range(len(correlacion.columns)), correlacion.columns, rotation=45)
     ax.set_yticks(range(len(correlacion.index)), correlacion.index)
-    ax.set_title("Mapa de correlacion entre variables", color=VERDE_OSCURO, pad=14)
+    ax.set_title("Mapa de correlación entre variables", color=VERDE_OSCURO, pad=14)
     ax.tick_params(colors=GRIS_TEXTO)
     for i in range(len(correlacion.index)):
         for j in range(len(correlacion.columns)):
-            ax.text(j, i, f"{correlacion.iloc[i, j]:.2f}", ha="center", va="center",
+            ax.text(j, i, "—" if pd.isna(correlacion.iloc[i, j]) else f"{correlacion.iloc[i, j]:.2f}", ha="center", va="center",
                     color="white" if abs(correlacion.iloc[i, j]) > 0.55 else "black")
     fig.colorbar(imagen, ax=ax, label="Coeficiente de Pearson")
     fig.tight_layout()

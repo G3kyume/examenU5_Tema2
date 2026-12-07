@@ -1,98 +1,49 @@
-# Recetas de Cerveza — Análisis descriptivo multivariable con Flet
+# BrewLab · Análisis de recetas de cerveza
 
-Aplicación gráfica en **Flet** que recolecta recetas de cerveza de
-[Brewer's Friend](https://www.brewersfriend.com/homebrew-recipes/), las limpia, las
-almacena en **MongoDB** y presenta un análisis descriptivo de estilos de cerveza
-(IBU, ABV, SRM, OG, FG).
+Proyecto del examen de la Unidad 5. BrewLab reúne cuatro fases para describir las diferencias entre familias de cerveza en gravedad original y final (OG y FG), volumen de alcohol (ABV), amargor (IBU) e intensidad del color (SRM).
 
-
-## Variables
-
-| Variable | Significado |
-|---|---|
-| **IBU** | mg de iso-alfa-ácidos por litro → amargor |
-| **ABV** | % de alcohol por volumen en la cerveza terminada |
-| **SRM** | intensidad del color |
-| **OG** | densidad original: azúcares fermentables antes de añadir la levadura |
-| **FG** | densidad final: azúcares residuales no consumidos por la levadura |
-
-## Fases
-
-| Fase | Módulo | Entregable | Estado |
-|---|---|---|---|
-| 1. Scraping y CSV crudo | `src/scraping.py` | `data/cervezas.csv`, [`docs/reglas_regex.md`](docs/reglas_regex.md) | ✅ |
-| 2. Limpieza y preprocesamiento | `src/limpieza.py` | `data/cervezas_limpios.csv`, [`docs/reglas_limpieza.md`](docs/reglas_limpieza.md) | ✅ |
-| 3. MongoDB (`proyecto_cervezas.recetas`) | `src/mongo_db.py` | colección funcional (`241` documentos), [`docs/capturas/3_4_mongo_compass.png`](docs/capturas/3_4_mongo_compass.png) | ✅ |
-| 4. Gráficas descriptivas | `src/graficas.py` | 4 gráficas | ⏳ |
-| App Flet (menú) | `app.py` | aplicación | ⏳ |
+Usa Python, Flet, Requests, Beautiful Soup, lxml, Pandas, NumPy, Matplotlib, MongoDB con PyMongo y Jupyter. Docker Compose permite ejecutar un servidor local opcional.
 
 ## Estructura
 
-```
-examenU5_Equipo2_flet/
-├── README.md
-├── BITACORA.md              # bitácora de desarrollo: pasos, decisiones y novedades
-├── requirements.txt
-├── docker-compose.yml       # MongoDB local
-├── app.py                   # (pendiente) punto de entrada Flet
-├── src/
-│   ├── scraping.py          # Fase 1
-│   ├── limpieza.py          # Fase 2
-│   ├── mongo_db.py          # Fase 3 (pendiente)
-│   └── graficas.py          # Fase 4 (pendiente)
-├── data/
-│   ├── cervezas.csv         # CSV crudo
-│   └── cervezas_limpios.csv # CSV limpio
-└── docs/
-    ├── plan_de_accion.md
-    ├── reglas_regex.md
-    ├── reglas_limpieza.md   # generado por src/limpieza.py
-    ├── scrap_original_profesor.txt
-    └── capturas/
-```
+| Ruta | Contenido |
+|---|---|
+| `app.py` | BrewLab y sus siete vistas |
+| `src/` | Extracción, limpieza, carga MongoDB y gráficas |
+| `data/` | CSV de origen y CSV limpio de la entrega |
+| `entrega.ipynb` | Reglas, resultados y gráficas ejecutadas |
+| `docs/` | Documentación, informe, entregables y capturas |
+| `tests/` | Pruebas automatizadas con HTTP simulado y MongoDB opcional |
 
-## Instalación
+## Instalación y ejecución
 
-```bash
-git clone https://github.com/<usuario>/examenU5_Equipo2_flet.git
-cd examenU5_Equipo2_flet
+Desde la raíz del proyecto en PowerShell, con Python 3.11 disponible:
+
+```powershell
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-docker compose up -d               # MongoDB en localhost:27017
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe app.py
 ```
 
-## Uso
+Para ejecutar las fases individualmente:
 
-```bash
-# Fase 1: scraping (hasta 250 recetas; si se interrumpe, reanuda solo sin exceder el límite)
-python -m src.scraping
-python -m src.scraping --max 5 --salida /tmp/prueba.csv   # prueba rápida
-
-# Fase 2: limpieza (genera data/cervezas_limpios.csv y docs/reglas_limpieza.md)
-python -m src.limpieza
-
-# App completa
-python app.py
+```powershell
+.\.venv\Scripts\python.exe -m src.scraping
+.\.venv\Scripts\python.exe -m src.limpieza
+docker compose up -d
+.\.venv\Scripts\python.exe -m src.mongo_db
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-El límite de `--max` cuenta también las recetas ya guardadas. Si el CSV tiene
-más filas que el límite solicitado, el scraper conserva solo las primeras filas
-dentro del máximo y no vuelve a descargar recetas.
+Usa Docker Compose o un servicio local de MongoDB, con la URI `mongodb://localhost:27017`. La base es `proyecto_cervezas` y la colección es `recetas`. Los upserts usan la URL. Los documentos de cargas anteriores se conservan por defecto. La bandera `--sincronizar` elimina documentos ajenos al CSV tras verificar la nueva carga y se reserva para una sincronización deliberada. En las gráficas, BrewLab muestra si consulta MongoDB o el CSV limpio.
 
-## Menú de la aplicación
+Abre `entrega.ipynb` en VS Code con la extensión Jupyter, selecciona el intérprete de `.venv` y ejecuta las celdas en orden. El notebook usa datos locales, escribe la limpieza en un directorio temporal y contiene resultados guardados. Las seis gráficas se generan con el código de `src/graficas.py`. La prueba de integración MongoDB se habilita con la variable `BREWLAB_MONGO_PRUEBAS` apuntando a una instancia de prueba.
 
-1. Scraping / Generar CSV
-2. Limpieza de datos
-3. MongoDB
-4. Gráfica de comparación de rangos y medianas entre estilos (Boxplot)
-5. Separabilidad de clases en el espacio de características: Color (SRM) vs. Amargor (IBU)
-6. Cantidad de recetas por estilo
-7. Mapa de correlación
+## Resultados y alcance
 
-## Flujo de trabajo en Git
+El CSV crudo incluye 250 recetas con URL única. La limpieza conserva 241 recetas en 14 familias y elimina nueve filas. Detecta 51 recetas con atípicos entre las 238 evaluadas mediante IQR. Las otras tres pertenecen a familias con menos de cinco observaciones. Las cinco métricas principales quedan completas.
 
-- `main` solo recibe cambios por **Pull Request**.
-- Ramas: `feat/scraping`, `feat/limpieza`, `feat/mongo`, `feat/graficas`, `feat/app-flet`.
-- Commits con prefijo: `feat:`, `fix:`, `docs:`, `chore:`.
-- Cada avance importante se registra en [`BITACORA.md`](BITACORA.md).
+Las recetas proceden de un catálogo de recetas publicadas por usuarios. Su representatividad está limitada por la selección y el tamaño de cada familia. Los rangos de limpieza son criterios operativos del equipo y las imputaciones pueden cambiar las distribuciones y correlaciones. El sitio puede limitar la extracción. Un CSV completo permite ejecutar el proyecto localmente sin nuevas peticiones.
+
+Consulta el [registro de limpieza](docs/reglas_limpieza.md), los [entregables](docs/entregables.md) y el [informe de correcciones](docs/informe_correcciones.md).

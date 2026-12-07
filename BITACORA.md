@@ -195,3 +195,11 @@ gh repo create examenU5_Equipo2_flet --source=. --push
 - Problemas y solución:
 - Evidencia (comando, salida, captura):
 ```
+
+## 7 de diciembre de 2026 · Correcciones y verificación de entrega
+
+- Se corrigieron la reanudación del scraping, los límites por fichas exitosas y la gestión HTTP. Se ejecutaron simulaciones y se verificó que el CSV crudo de 250 recetas se conserva byte a byte.
+- La limpieza conserva 241 recetas en 14 familias. Las cinco métricas quedan completas, 51 recetas tienen atípicos y tres quedan sin evaluación IQR. El reporte documenta las nueve exclusiones y las 88 recetas con imputación numérica.
+- La carga usa upserts por URL. La prueba en MongoDB real confirmó 241 documentos, repetición idempotente y métricas BSON double.
+- Se comprobaron siete vistas de BrewLab, se guardaron sus capturas y se generaron seis PNG con datos reales. Se ejecutó el notebook y se guardaron sus resultados.
+- El informe de correcciones y los entregables documentan las pruebas y los espacios para Compass, videos y GitHub.
