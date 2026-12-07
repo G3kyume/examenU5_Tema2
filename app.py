@@ -21,10 +21,26 @@ from src.scraping import CSV_CRUDO, ejecutar_scraping_cervezas
 RAIZ = Path(__file__).resolve().parent
 CSV_LIMPIO = RAIZ / "data" / "cervezas_limpios.csv"
 
+VERDE_OSCURO = "#142820"
+VERDE_MEDIO = "#24463A"
+VERDE_ACENTO = "#79A88D"
+DORADO = "#E6AD57"
+FONDO = "#F3F6F3"
+BLANCO = "#FFFFFF"
+TEXTO = "#24322B"
+SECUNDARIO = "#748078"
+BORDES = "#E4EAE5"
+
 
 def figura_a_imagen(figura) -> ft.Image:
     buffer = BytesIO()
-    figura.savefig(buffer, format="png", dpi=120, bbox_inches="tight")
+    figura.savefig(
+        buffer,
+        format="png",
+        dpi=140,
+        bbox_inches="tight",
+        facecolor=BLANCO,
+    )
     buffer.seek(0)
     imagen = ft.Image(src=buffer.getvalue(), fit=ft.BoxFit.CONTAIN, expand=True)
     figura.clear()
@@ -36,52 +52,146 @@ def cargar_datos() -> pd.DataFrame:
         df = obtener_recetas_df()
         if not df.empty:
             return df
-    except Exception:
-        pass
+    except Exception as ex:
+        print(f"MongoDB no disponible; usando el CSV limpio como respaldo: {ex}")
     if CSV_LIMPIO.exists():
         return pd.read_csv(CSV_LIMPIO)
     return pd.DataFrame()
 
 
 def main(page: ft.Page):
-    page.title = "Recetas de Cerveza"
-    page.padding = 10
+    page.title = "BrewLab | Análisis de recetas"
+    page.padding = 0
+    page.bgcolor = FONDO
     page.theme_mode = ft.ThemeMode.LIGHT
-    page.window.width = 1200
-    page.window.height = 760
+    page.window.width = 1440
+    page.window.height = 900
 
-    titulo = ft.Text("Analisis de recetas de cerveza", size=24, weight=ft.FontWeight.BOLD)
-    glosario = ft.Text(
-        " | ".join(f"{nombre.upper()}: {definicion}" for nombre, definicion in DEFINICIONES_METRICAS.items()),
-        size=12,
-    )
-    contenido = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO)
+    contenido = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=18)
+    titulo_vista = ft.Text(size=27, weight=ft.FontWeight.BOLD, color=TEXTO)
+    descripcion_vista = ft.Text(size=13, color=SECUNDARIO)
+    tarjetas_metricas = []
+    elementos_nav = []
+    indice_activo = 0
 
-    def vista_texto(titulo_vista: str, elementos):
-        contenido.controls = [ft.Text(titulo_vista, size=20, weight=ft.FontWeight.BOLD), *elementos]
+    def tarjeta(contenido_tarjeta, padding=22):
+        return ft.Container(
+            content=contenido_tarjeta,
+            padding=padding,
+            bgcolor=BLANCO,
+            border=ft.Border.all(1, BORDES),
+            border_radius=18,
+        )
+
+    def texto_cuerpo(valor, size=14, color=TEXTO, **kwargs):
+        return ft.Text(valor, size=size, color=color, **kwargs)
+
+    def boton_accion(etiqueta, icono, callback, primario=True):
+        return ft.Button(
+            etiqueta,
+            icon=icono,
+            on_click=callback,
+            bgcolor=VERDE_MEDIO if primario else "#EDF2EE",
+            color=BLANCO if primario else VERDE_OSCURO,
+        )
+
+    def actualizar_metricas():
+        crudas = pd.read_csv(CSV_CRUDO) if CSV_CRUDO.exists() else pd.DataFrame()
+        limpias = pd.read_csv(CSV_LIMPIO) if CSV_LIMPIO.exists() else pd.DataFrame()
+        cantidad_outliers = (
+            int(limpias["es_outlier"].fillna(False).astype(bool).sum())
+            if "es_outlier" in limpias.columns
+            else 0
+        )
+        valores = [
+            (len(crudas), "RECETAS RECOPILADAS", "Archivo de origen", ft.Icons.CLOUD_DOWNLOAD, VERDE_ACENTO),
+            (len(limpias), "RECETAS PROCESADAS", "Datos listos para analizar", ft.Icons.CLEANING_SERVICES, DORADO),
+            (limpias["estilo"].nunique() if "estilo" in limpias.columns else 0, "FAMILIAS DE ESTILO", "Clasificación disponible", ft.Icons.GRID_VIEW, "#7596B2"),
+            (cantidad_outliers, "REGISTROS ATÍPICOS", "Detectados en la limpieza", ft.Icons.AUTO_GRAPH, "#B77D75"),
+        ]
+        for tarjeta_metrica, (valor, etiqueta, detalle, icono, acento) in zip(tarjetas_metricas, valores):
+            tarjeta_metrica.content.controls[0].controls[0].value = str(valor)
+            tarjeta_metrica.content.controls[1].value = etiqueta
+            tarjeta_metrica.content.controls[2].value = detalle
+            tarjeta_metrica.content.controls[0].controls[1].content.color = acento
+
+    metricas = ft.Row(spacing=12, wrap=True)
+    definiciones_metricas = [
+        ("0", "RECETAS RECOPILADAS", "Archivo de origen", ft.Icons.CLOUD_DOWNLOAD, VERDE_ACENTO),
+        ("0", "RECETAS PROCESADAS", "Datos listos para analizar", ft.Icons.CLEANING_SERVICES, DORADO),
+        ("0", "FAMILIAS DE ESTILO", "Clasificación disponible", ft.Icons.GRID_VIEW, "#7596B2"),
+        ("0", "REGISTROS ATÍPICOS", "Detectados en la limpieza", ft.Icons.AUTO_GRAPH, "#B77D75"),
+    ]
+    for valor, etiqueta, detalle, icono, acento in definiciones_metricas:
+        tarjeta_metrica = ft.Container(
+            content=ft.Column(
+                [
+                    ft.Row(
+                        [
+                            ft.Text(valor, size=26, weight=ft.FontWeight.BOLD, color=TEXTO),
+                            ft.Container(
+                                content=ft.Icon(icono, size=19, color=acento),
+                                width=38,
+                                height=38,
+                                alignment=ft.Alignment(0, 0),
+                                bgcolor="#F4F7F4",
+                                border_radius=12,
+                            ),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    ),
+                    ft.Text(etiqueta, size=10, weight=ft.FontWeight.BOLD, color=SECUNDARIO),
+                    ft.Text(detalle, size=11, color=SECUNDARIO),
+                ],
+                spacing=4,
+            ),
+            padding=16,
+            bgcolor=BLANCO,
+            border=ft.Border.all(1, BORDES),
+            border_radius=16,
+            width=220,
+            height=108,
+        )
+        metricas.controls.append(tarjeta_metrica)
+        tarjetas_metricas.append(tarjeta_metrica)
+
+    try:
+        actualizar_metricas()
+    except Exception as ex:
+        print(f"No se pudieron cargar las métricas de los CSV: {ex}")
+
+    def mostrar_vista(titulo: str, descripcion: str, controles):
+        titulo_vista.value = titulo
+        descripcion_vista.value = descripcion
+        contenido.controls = list(controles)
         page.update()
 
     def vista_scraping(e=None):
-        salida = ft.Text()
-        barra = ft.ProgressBar(visible=False)
+        salida = ft.Text(color=SECUNDARIO, selectable=True)
+        barra = ft.ProgressBar(visible=False, color=VERDE_ACENTO, bgcolor="#E7ECE8")
         tabla = ft.Column(scroll=ft.ScrollMode.AUTO)
-        boton = ft.Button("Generar o reanudar 250 recetas")
+        boton = boton_accion("Generar o reanudar las 250 recetas", ft.Icons.PLAY_ARROW, None)
 
         def actualizar_log(mensaje):
             salida.value = f"{salida.value}\n{mensaje}" if salida.value else mensaje
             page.update()
 
         def mostrar_csv(df):
-            tabla.controls = [ft.DataTable(
-                columns=[ft.DataColumn(ft.Text(c)) for c in df.columns[:8]],
-                rows=[
-                    ft.DataRow(cells=[
-                        ft.DataCell(ft.Text(str(fila[c])[:40]))
-                        for c in df.columns[:8]
-                    ])
-                    for _, fila in df.head(10).iterrows()
-                ],
-            )]
+            tabla.controls = [
+                ft.DataTable(
+                    columns=[ft.DataColumn(ft.Text(c, weight=ft.FontWeight.BOLD)) for c in df.columns[:8]],
+                    rows=[
+                        ft.DataRow(
+                            cells=[ft.DataCell(ft.Text(str(fila[c])[:40])) for c in df.columns[:8]]
+                        )
+                        for _, fila in df.head(10).iterrows()
+                    ],
+                    border=ft.Border.all(1, BORDES),
+                    border_radius=10,
+                    heading_row_color="#F3F6F3",
+                    data_row_min_height=44,
+                )
+            ]
             page.update()
 
         def ejecutar():
@@ -90,6 +200,7 @@ def main(page: ft.Page):
                 df = pd.read_csv(ruta)
                 mostrar_csv(df)
                 actualizar_log(f"Scraping terminado: {len(df)} recetas en {ruta.name}.")
+                actualizar_metricas()
             except Exception as ex:
                 actualizar_log(f"Error durante el scraping: {ex}")
             finally:
@@ -98,22 +209,22 @@ def main(page: ft.Page):
                 page.update()
 
         def iniciar(e=None):
+            df_existente = None
             if CSV_CRUDO.exists():
                 df_existente = pd.read_csv(CSV_CRUDO)
                 if len(df_existente) == 250:
                     salida.value = (
-                        "El CSV ya contiene 250 recetas; "
-                        "se muestra el archivo existente sin repetir las solicitudes al sitio."
+                        "El CSV ya contiene 250 recetas; se muestra el archivo existente "
+                        "sin repetir las solicitudes al sitio."
                     )
                     mostrar_csv(df_existente)
-                    page.update()
                     return
 
             boton.disabled = True
             barra.visible = True
             if CSV_CRUDO.exists() and len(df_existente) > 250:
                 salida.value = (
-                    f"El CSV tiene {len(df_existente)} filas; se ajustara al limite "
+                    f"El CSV tiene {len(df_existente)} filas; se ajustará al límite "
                     "de 250 recetas sin volver a descargar datos."
                 )
             else:
@@ -125,18 +236,52 @@ def main(page: ft.Page):
             page.run_thread(ejecutar)
 
         boton.on_click = iniciar
-        vista_texto("1. Scraping / Generar CSV", [
-            ft.Text("El CSV existente se reutiliza si ya tiene las 250 recetas."),
-            boton,
-            barra,
-            salida,
-            tabla,
-        ])
+        mostrar_vista(
+            "Recolección de recetas",
+            "Obtén las recetas desde la fuente y revisa una muestra del archivo generado.",
+            [
+                tarjeta(
+                    ft.Column(
+                        [
+                            ft.Row(
+                                [
+                                    ft.Column(
+                                        [
+                                            ft.Text("Extracción de datos", size=18, weight=ft.FontWeight.BOLD, color=TEXTO),
+                                            texto_cuerpo(
+                                                "El proceso puede reanudarse usando el CSV existente. "
+                                                "Si ya contiene 250 recetas, no vuelve a consultar el sitio."
+                                            ),
+                                        ],
+                                        spacing=8,
+                                        expand=True,
+                                    ),
+                                    ft.Container(
+                                        content=ft.Icon(ft.Icons.CLOUD_DOWNLOAD, size=28, color=VERDE_MEDIO),
+                                        width=60,
+                                        height=60,
+                                        alignment=ft.Alignment(0, 0),
+                                        bgcolor="#EAF1EC",
+                                        border_radius=16,
+                                    ),
+                                ],
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                            boton,
+                            barra,
+                            salida,
+                        ],
+                        spacing=18,
+                    )
+                ),
+                tarjeta(ft.Column([ft.Text("Vista previa del CSV", size=17, weight=ft.FontWeight.BOLD, color=TEXTO), tabla], spacing=12)),
+            ],
+        )
 
     def vista_limpieza(e=None):
-        salida = ft.Text()
-        resultado = ft.Text()
-        boton = ft.Button("Ejecutar limpieza")
+        salida = ft.Text(color=SECUNDARIO, selectable=True)
+        resultado = ft.Text(color=VERDE_MEDIO, weight=ft.FontWeight.BOLD, selectable=True)
+        boton = boton_accion("Ejecutar limpieza", ft.Icons.CLEANING_SERVICES, None)
 
         def ejecutar_limpieza():
             try:
@@ -146,11 +291,12 @@ def main(page: ft.Page):
 
                 _, resumen = limpiar(log=registrar)
                 resultado.value = (
-                    f"Filas: {resumen['filas_crudas']} -> {resumen['filas_limpias']}  |  "
+                    f"Filas: {resumen['filas_crudas']} → {resumen['filas_limpias']}  |  "
                     f"Familias: {resumen['familias_estilo']}  |  "
-                    f"Nulos despues: {resumen['nulos_despues']}  |  "
+                    f"Nulos después: {resumen['nulos_despues']}  |  "
                     f"Outliers: {resumen['recetas_con_outlier']}"
                 )
+                actualizar_metricas()
             except Exception as ex:
                 resultado.value = f"Error: {ex}"
             finally:
@@ -165,35 +311,66 @@ def main(page: ft.Page):
             page.run_thread(ejecutar_limpieza)
 
         boton.on_click = limpiar_datos
-        vista_texto("2. Limpieza de datos", [
-            boton,
-            resultado,
-            salida,
-        ])
+        mostrar_vista(
+            "Preparación de datos",
+            "Normaliza los registros, trata valores faltantes y detecta observaciones atípicas.",
+            [
+                tarjeta(
+                    ft.Column(
+                        [
+                            ft.Text("Pipeline de limpieza", size=18, weight=ft.FontWeight.BOLD, color=TEXTO),
+                            texto_cuerpo("Ejecuta las reglas de preprocesamiento y genera el conjunto limpio para las siguientes etapas."),
+                            boton,
+                            resultado,
+                            ft.Divider(color=BORDES, height=1),
+                            salida,
+                        ],
+                        spacing=15,
+                    )
+                )
+            ],
+        )
 
     def vista_mongo(e=None):
-        estado = ft.Text()
-        detalle = ft.Column()
-        boton_cargar = ft.Button("Cargar CSV limpio")
-        boton_verificar = ft.Button("Verificar coleccion")
+        estado = ft.Text(color=SECUNDARIO, selectable=True)
+        detalle = ft.Column(spacing=10)
+        boton_cargar = boton_accion("Cargar CSV limpio", ft.Icons.UPLOAD_FILE, None)
+        boton_verificar = boton_accion("Verificar colección", ft.Icons.REFRESH, None, primario=False)
 
         def cargar_en_segundo_plano():
             try:
                 resultado = cargar_y_verificar_mongo()
+                if resultado.get("status") == "error":
+                    estado.value = f"Error MongoDB: {resultado['mensaje']}"
+                    detalle.controls = [
+                        texto_cuerpo(
+                            "Inicia MongoDB como servicio de Windows o con Docker: docker compose up -d",
+                            color=SECUNDARIO,
+                        )
+                    ]
+                    return
                 estado.value = (
                     f"Total: {resultado['total_verificado']} documentos; "
                     f"insertados: {resultado['insertados']}"
                 )
                 detalle.controls = [
-                    ft.Text("Campos: " + ", ".join(resultado["campos"])),
-                    ft.Text("Ejemplos:"),
-                    *[ft.Container(ft.Text(str(doc), selectable=True), padding=8,
-                                   bgcolor=ft.Colors.with_opacity(0.05, ft.Colors.BLUE)) 
-                      for doc in resultado["ejemplos"]],
+                    texto_cuerpo("Campos: " + ", ".join(resultado["campos"])),
+                    texto_cuerpo("Documentos de ejemplo:", weight=ft.FontWeight.BOLD),
+                    *[
+                        ft.Container(
+                            ft.Text(str(doc), selectable=True, size=12, color=TEXTO),
+                            padding=12,
+                            bgcolor="#F5F7F5",
+                            border_radius=10,
+                        )
+                        for doc in resultado["ejemplos"]
+                    ],
                 ]
             except Exception as ex:
                 estado.value = f"Error MongoDB: {ex}"
-                detalle.controls = [ft.Text("Inicie Docker Desktop y: docker compose up -d")]
+                detalle.controls = [
+                    texto_cuerpo("Inicia el servicio MongoDB o ejecuta: docker compose up -d", color=SECUNDARIO)
+                ]
             finally:
                 boton_cargar.disabled = False
                 page.update()
@@ -207,8 +384,17 @@ def main(page: ft.Page):
         def verificar_en_segundo_plano():
             try:
                 resultado = verificar_coleccion()
-                estado.value = f"Verificacion: {resultado['total_verificado']} documentos"
-                detalle.controls = [ft.Text("Campos: " + ", ".join(resultado["campos"]))]
+                if resultado.get("status") == "error":
+                    estado.value = f"Error MongoDB: {resultado['mensaje']}"
+                    detalle.controls = [
+                        texto_cuerpo(
+                            "Inicia MongoDB como servicio de Windows o con Docker: docker compose up -d",
+                            color=SECUNDARIO,
+                        )
+                    ]
+                    return
+                estado.value = f"Verificación: {resultado['total_verificado']} documentos"
+                detalle.controls = [texto_cuerpo("Campos: " + ", ".join(resultado["campos"]))]
             except Exception as ex:
                 estado.value = f"Error MongoDB: {ex}"
             finally:
@@ -223,97 +409,275 @@ def main(page: ft.Page):
 
         boton_cargar.on_click = cargar
         boton_verificar.on_click = verificar
-        vista_texto("3. MongoDB", [
-            ft.Row([
-                boton_cargar,
-                boton_verificar,
-            ]),
-            estado,
-            detalle,
-        ])
+        mostrar_vista(
+            "Almacenamiento MongoDB",
+            "Carga el conjunto procesado y valida el contenido de la colección de recetas.",
+            [
+                tarjeta(
+                    ft.Column(
+                        [
+                            ft.Text("Administración de la colección", size=18, weight=ft.FontWeight.BOLD, color=TEXTO),
+                            texto_cuerpo("Base de datos: proyecto_cervezas  ·  Colección: recetas", color=SECUNDARIO),
+                            ft.Row([boton_cargar, boton_verificar], wrap=True, spacing=10),
+                            estado,
+                            ft.Divider(color=BORDES, height=1),
+                            detalle,
+                        ],
+                        spacing=16,
+                    )
+                )
+            ],
+        )
 
     def vista_grafica(tipo: str):
         df = cargar_datos()
         if df.empty:
-            vista_texto(tipo, [ft.Text("No hay datos. Ejecute limpieza y MongoDB primero.")])
+            mostrar_vista(
+                tipo,
+                "Visualización de las características del conjunto de recetas.",
+                [
+                    tarjeta(
+                        ft.Row(
+                            [
+                                ft.Icon(ft.Icons.INFO_OUTLINE, color=DORADO, size=26),
+                                texto_cuerpo("No hay datos disponibles. Ejecuta la limpieza o carga el CSV limpio en MongoDB.", expand=True),
+                            ],
+                            spacing=14,
+                        )
+                    )
+                ],
+            )
             return
 
         if tipo.startswith("4."):
             metrica_actual = "ibu"
             imagen = figura_a_imagen(boxplot_por_estilo(df, metrica_actual))
-            indicador = ft.Text("Variable graficada: IBU")
-            contenedor = ft.Column([imagen])
+            indicador = ft.Text(
+                f"Variable graficada: IBU — {DEFINICIONES_METRICAS['ibu']}",
+                size=13,
+                color=SECUNDARIO,
+            )
 
             def actualizar_box(valor):
                 imagen_actualizada = figura_a_imagen(boxplot_por_estilo(df, valor))
                 imagen.src = imagen_actualizada.src
-                indicador.value = (
-                    f"Variable graficada: {valor.upper()} - "
-                    f"{DEFINICIONES_METRICAS[valor]}"
-                )
+                indicador.value = f"Variable graficada: {valor.upper()} — {DEFINICIONES_METRICAS[valor]}"
                 page.update()
 
-            selector = ft.Row([
-                ft.Text("Variable:"),
-                ft.Button("IBU", on_click=lambda e: actualizar_box("ibu")),
-                ft.Button("ABV", on_click=lambda e: actualizar_box("abv")),
-                ft.Button("SRM", on_click=lambda e: actualizar_box("srm")),
-            ])
-            indicador.value = (
-                f"Variable graficada: IBU - {DEFINICIONES_METRICAS['ibu']}"
+            selector = ft.Row(
+                [
+                    ft.Text("Métrica", size=13, weight=ft.FontWeight.BOLD, color=TEXTO),
+                    boton_accion("IBU", ft.Icons.BAR_CHART, lambda e: actualizar_box("ibu"), primario=False),
+                    boton_accion("ABV", ft.Icons.BAR_CHART, lambda e: actualizar_box("abv"), primario=False),
+                    boton_accion("SRM", ft.Icons.BAR_CHART, lambda e: actualizar_box("srm"), primario=False),
+                ],
+                wrap=True,
+                spacing=8,
             )
-            vista_texto(tipo, [selector, indicador, contenedor])
+            controles = [selector, indicador, ft.Container(imagen, height=470)]
+            titulo = "Distribución por estilo"
+            descripcion = "Compara la variabilidad de IBU, ABV y color entre las familias de cerveza."
         elif tipo.startswith("5."):
-            vista_texto(tipo, [figura_a_imagen(scatter_srm_ibu(df)),
-                               ft.Text(
-                                   f"IBU: {DEFINICIONES_METRICAS['ibu']} "
-                                   f"SRM: {DEFINICIONES_METRICAS['srm']} "
-                                   "Interpretacion: el solapamiento indica que estas variables no separan completamente los estilos."
-                               )])
+            controles = [
+                ft.Container(figura_a_imagen(scatter_srm_ibu(df)), height=540),
+                texto_cuerpo(
+                    f"IBU: {DEFINICIONES_METRICAS['ibu']}  "
+                    f"SRM: {DEFINICIONES_METRICAS['srm']}  "
+                    "El solapamiento indica que estas variables no separan completamente los estilos.",
+                    color=SECUNDARIO,
+                ),
+            ]
+            titulo = "Relación entre color y amargor"
+            descripcion = "Explora la distribución de las recetas por SRM e IBU."
         elif tipo.startswith("6."):
-            vista_texto(tipo, [figura_a_imagen(barras_por_estilo(df)),
-                               ft.Text("Interpretacion: las barras detectan familias sobresimuladas y estilos con pocos registros.")])
+            controles = [
+                ft.Container(figura_a_imagen(barras_por_estilo(df)), height=540),
+                texto_cuerpo(
+                    "Las barras permiten identificar familias sobrerrepresentadas y estilos con pocos registros.",
+                    color=SECUNDARIO,
+                ),
+            ]
+            titulo = "Recetas por familia"
+            descripcion = "Observa cómo se distribuyen las recetas entre los estilos disponibles."
         else:
-            vista_texto(tipo, [figura_a_imagen(heatmap_correlacion(df)),
-                               ft.Text(
-                                   " | ".join(
-                                       f"{nombre.upper()}: {definicion}"
-                                       for nombre, definicion in DEFINICIONES_METRICAS.items()
-                                   )
-                                   + " Correlacion: valores cercanos a 1 indican relacion positiva fuerte."
-                               )])
+            controles = [
+                ft.Container(figura_a_imagen(heatmap_correlacion(df)), height=520),
+                texto_cuerpo(
+                    " ".join(
+                        f"{nombre.upper()}: {definicion}"
+                        for nombre, definicion in DEFINICIONES_METRICAS.items()
+                    )
+                    + " Correlación: valores cercanos a 1 indican relación positiva fuerte.",
+                    color=SECUNDARIO,
+                ),
+            ]
+            titulo = "Mapa de correlaciones"
+            descripcion = "Examina la relación entre las principales variables de las recetas."
 
-    destinos = [
-        ft.NavigationRailDestination(icon=ft.Icons.UPLOAD_FILE, label="Scraping"),
-        ft.NavigationRailDestination(icon=ft.Icons.CLEANING_SERVICES, label="Limpieza"),
-        ft.NavigationRailDestination(icon=ft.Icons.STORAGE, label="MongoDB"),
-        ft.NavigationRailDestination(icon=ft.Icons.BAR_CHART, label="Boxplots"),
-        ft.NavigationRailDestination(icon=ft.Icons.SCATTER_PLOT, label="SRM vs IBU"),
-        ft.NavigationRailDestination(icon=ft.Icons.BAR_CHART, label="Cantidades"),
-        ft.NavigationRailDestination(icon=ft.Icons.GRID_VIEW, label="Correlacion"),
+        mostrar_vista(
+            titulo,
+            descripcion,
+            [tarjeta(ft.Column(controles, spacing=14))],
+        )
+
+    titulos_nav = [
+        "Recolección de recetas",
+        "Preparación de datos",
+        "Almacenamiento MongoDB",
+        "Distribución por estilo",
+        "Relación entre color y amargor",
+        "Recetas por familia",
+        "Mapa de correlaciones",
+    ]
+    descripciones_nav = [
+        "Obtener los datos de las recetas",
+        "Limpiar y preparar el conjunto",
+        "Persistir y verificar registros",
+        "Comparar métricas por estilo",
+        "Explorar SRM e IBU",
+        "Revisar el balance de estilos",
+        "Analizar relaciones entre variables",
+    ]
+    iconos_nav = [
+        ft.Icons.CLOUD_DOWNLOAD,
+        ft.Icons.CLEANING_SERVICES,
+        ft.Icons.STORAGE,
+        ft.Icons.BAR_CHART,
+        ft.Icons.SCATTER_PLOT,
+        ft.Icons.AUTO_GRAPH,
+        ft.Icons.GRID_VIEW,
+    ]
+    opciones = [
+        vista_scraping,
+        vista_limpieza,
+        vista_mongo,
+        lambda: vista_grafica("4. Boxplots de IBU, ABV y SRM"),
+        lambda: vista_grafica("5. Separabilidad: SRM vs IBU"),
+        lambda: vista_grafica("6. Cantidad de recetas por estilo"),
+        lambda: vista_grafica("7. Mapa de correlación"),
     ]
 
-    def cambiar(e):
-        opciones = [
-            vista_scraping,
-            vista_limpieza,
-            vista_mongo,
-            lambda _: vista_grafica("4. Boxplots de IBU, ABV y SRM"),
-            lambda _: vista_grafica("5. Separabilidad: SRM vs IBU"),
-            lambda _: vista_grafica("6. Cantidad de recetas por estilo"),
-            lambda _: vista_grafica("7. Mapa de correlacion"),
-        ]
-        opciones[e.control.selected_index](e)
+    def estilizar_nav():
+        for indice, item in enumerate(elementos_nav):
+            activo = indice == indice_activo
+            item.bgcolor = "#29463A" if activo else VERDE_OSCURO
+            item.content.controls[0].color = "#E6AD57" if activo else "#A9B7AF"
+            item.content.controls[1].controls[0].color = BLANCO if activo else "#E1E9E3"
+            item.content.controls[1].controls[1].color = "#B8C9BF" if activo else "#85958C"
 
-    rail = ft.NavigationRail(
-        selected_index=0,
-        label_type=ft.NavigationRailLabelType.ALL,
-        min_width=180,
-        destinations=destinos,
-        on_change=cambiar,
+    def seleccionar_vista(indice):
+        nonlocal indice_activo
+        indice_activo = indice
+        estilizar_nav()
+        opciones[indice]()
+
+    for indice, (etiqueta, descripcion, icono) in enumerate(
+        zip(titulos_nav, descripciones_nav, iconos_nav)
+    ):
+        elemento = ft.Container(
+            content=ft.Row(
+                [
+                    ft.Icon(icono, size=20, color="#A9B7AF"),
+                    ft.Column(
+                        [
+                            ft.Text(etiqueta, size=13, weight=ft.FontWeight.BOLD, color="#E1E9E3"),
+                            ft.Text(descripcion, size=10, color="#85958C"),
+                        ],
+                        spacing=3,
+                        expand=True,
+                    ),
+                ],
+                spacing=12,
+            ),
+            padding=12,
+            border_radius=12,
+            bgcolor=VERDE_OSCURO,
+            on_click=lambda e, i=indice: seleccionar_vista(i),
+        )
+        elementos_nav.append(elemento)
+
+    logo = ft.Container(
+        content=ft.Icon(ft.Icons.LOCAL_DRINK, size=23, color=VERDE_OSCURO),
+        width=43,
+        height=43,
+        alignment=ft.Alignment(0, 0),
+        bgcolor="#DCE9DF",
+        border_radius=14,
+    )
+    barra_lateral = ft.Container(
+        content=ft.Column(
+            [
+                ft.Row(
+                    [
+                        logo,
+                        ft.Column(
+                            [
+                                ft.Text("BREWLAB", size=17, weight=ft.FontWeight.BOLD, color=BLANCO),
+                                ft.Text("RECIPE ANALYTICS", size=9, color="#A9B7AF"),
+                            ],
+                            spacing=2,
+                        ),
+                    ],
+                    spacing=11,
+                ),
+                ft.Container(height=20),
+                ft.Text("ESPACIO DE TRABAJO", size=9, weight=ft.FontWeight.BOLD, color="#81938A"),
+                ft.Column(elementos_nav, spacing=5),
+                ft.Container(expand=True),
+                ft.Divider(color="#33483E", height=1),
+                ft.Row(
+                    [
+                        ft.Icon(ft.Icons.CHECK_CIRCLE, size=16, color="#8DB99C"),
+                        ft.Column(
+                            [
+                                ft.Text("Entorno local", size=11, color="#E1E9E3", weight=ft.FontWeight.BOLD),
+                                ft.Text("Flet · MongoDB", size=10, color="#85958C"),
+                            ],
+                            spacing=2,
+                        ),
+                    ],
+                    spacing=9,
+                ),
+            ],
+            spacing=12,
+            expand=True,
+        ),
+        width=255,
+        padding=20,
+        bgcolor=VERDE_OSCURO,
     )
 
-    page.add(ft.Row([rail, ft.Column([titulo, glosario, contenido], expand=True)], expand=True))
+    encabezado = ft.Row(
+        [
+            ft.Column(
+                [
+                    ft.Text("ANÁLISIS DE RECETAS DE CERVEZA", size=10, weight=ft.FontWeight.BOLD, color=VERDE_MEDIO),
+                    titulo_vista,
+                    descripcion_vista,
+                ],
+                spacing=4,
+                expand=True,
+            ),
+        ],
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+
+    area_principal = ft.Container(
+        content=ft.Column(
+            [
+                encabezado,
+                metricas,
+                contenido,
+            ],
+            spacing=18,
+            expand=True,
+        ),
+        padding=ft.Padding.only(left=30, right=30, top=26, bottom=22),
+        expand=True,
+    )
+
+    page.add(ft.Row([barra_lateral, area_principal], spacing=0, expand=True))
+    estilizar_nav()
     vista_scraping()
 
 
