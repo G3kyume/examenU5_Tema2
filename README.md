@@ -9,7 +9,7 @@ Usa Python, Flet, Requests, Beautiful Soup, lxml, Pandas, NumPy, Matplotlib, Mon
 | Ruta | Contenido |
 |---|---|
 | `app.py` | BrewLab, carga de CSV y sus siete vistas |
-| `src/` | Extracción, limpieza, carga MongoDB y gráficas |
+| `src/` | Extracción, limpieza, carga MongoDB y gráficas (`src/graficas/`, un archivo por gráfica) |
 | `data/` | CSV de origen y CSV limpio de la entrega |
 | `entrega.ipynb` | Reglas, resultados y gráficas ejecutadas |
 | `docs/` | Documentación, informe, entregables y capturas |
@@ -40,7 +40,7 @@ docker compose up -d
 
 Usa Docker Compose o un servicio local de MongoDB, con la URI `mongodb://localhost:27017`. La base es `proyecto_cervezas` y la colección es `recetas`. Los upserts usan la URL. Los documentos de cargas anteriores se conservan por defecto. La bandera `--sincronizar` elimina documentos ajenos al CSV tras verificar la nueva carga y se reserva para una sincronización deliberada. En las gráficas, BrewLab muestra si consulta MongoDB o el CSV limpio.
 
-Abre `entrega.ipynb` en VS Code con la extensión Jupyter, selecciona el intérprete de `.venv` y ejecuta las celdas en orden. El notebook usa datos locales, escribe la limpieza en un directorio temporal y contiene resultados guardados. Las seis gráficas se generan con el código de `src/graficas.py`. La prueba de integración MongoDB se habilita con la variable `BREWLAB_MONGO_PRUEBAS` apuntando a una instancia de prueba.
+Abre `entrega.ipynb` en VS Code con la extensión Jupyter, selecciona el intérprete de `.venv` y ejecuta las celdas en orden. El notebook usa datos locales, escribe la limpieza en un directorio temporal y contiene resultados guardados. Las seis gráficas se generan con el paquete `src/graficas/` (un módulo por gráfica, documentadas en [docs/graficas](docs/graficas/README.md)). La prueba de integración MongoDB se habilita con la variable `BREWLAB_MONGO_PRUEBAS` apuntando a una instancia de prueba.
 
 ## Resultados y alcance
 

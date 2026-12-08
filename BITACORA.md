@@ -203,3 +203,10 @@ gh repo create examenU5_Equipo2_flet --source=. --push
 - La carga usa upserts por URL. La prueba en MongoDB real confirmó 241 documentos, repetición idempotente y métricas BSON double.
 - Se comprobaron siete vistas de BrewLab, se guardaron sus capturas y se generaron seis PNG con datos reales. Se ejecutó el notebook y se guardaron sus resultados.
 - El informe de correcciones y los entregables documentan las pruebas y los espacios para Compass, videos y GitHub.
+
+## 7 de diciembre de 2026 · Refactor de gráficas (rama: refactor/graficas)
+
+- `src/graficas.py` se convirtió en el paquete `src/graficas/`, con un módulo por gráfica (`boxplot_estilo.py`, `scatter_srm_ibu.py`, `barras_estilo.py`, `heatmap_correlacion.py`). La paleta y las utilidades compartidas pasaron a `_comun.py`.
+- `__init__.py` reexporta los mismos nombres, así que `app.py`, las pruebas y `entrega.ipynb` siguen sin cambios.
+- Verificación: se renderizaron las seis gráficas antes y después del cambio y las imágenes son idénticas píxel a píxel. `unittest` pasa (18 pruebas, 1 omitida por requerir MongoDB).
+- Cada gráfica tiene su ficha en `docs/graficas/` con imagen, pregunta que responde, cómo leerla, cómo generarla y su código.
